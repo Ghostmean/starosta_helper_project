@@ -91,6 +91,274 @@
   box-shadow: 0 12px 36px rgb(32 48 41 / 6%);
 }
 
+.entry-panel {
+  display: grid;
+  gap: 12px;
+  padding: 22px 20px;
+  border: 1px solid var(--line);
+  border-radius: 19px;
+  background: var(--panel);
+  box-shadow: 0 12px 36px rgb(32 48 41 / 6%);
+}
+
+.entry-panel h2 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+}
+
+.entry-copy,
+.admin-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.admin-note {
+  padding-top: 5px;
+  text-align: center;
+}
+
+.primary-button,
+.secondary-button {
+  width: 100%;
+  min-height: 44px;
+  padding: 11px 14px;
+  border-radius: 11px;
+  cursor: pointer;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 750;
+  transition: opacity 140ms ease, transform 140ms ease;
+}
+
+.primary-button {
+  border: 0;
+  background: var(--green);
+  color: var(--ink);
+}
+
+.secondary-button {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--ink);
+}
+
+.primary-button:active,
+.secondary-button:active {
+  transform: scale(0.99);
+}
+
+.primary-button:disabled,
+.secondary-button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.text-button,
+.back-button {
+  padding: 8px 4px;
+  border: 0;
+  background: transparent;
+  color: var(--green-dark);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.back-button {
+  justify-self: start;
+  padding-top: 0;
+}
+
+.text-button:disabled {
+  cursor: wait;
+  opacity: 0.55;
+}
+
+.registration-form {
+  display: grid;
+  gap: 13px;
+  color: var(--ink);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.registration-form label {
+  display: grid;
+  gap: 6px;
+}
+
+.registration-form input:not([type="checkbox"]),
+.registration-form select,
+.guest-group-select select {
+  width: 100%;
+  min-height: 42px;
+  padding: 10px 11px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+
+.registration-form input::placeholder {
+  color: #a4ada8;
+}
+
+.consent-label {
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.consent-label input {
+  width: 16px;
+  height: 16px;
+  margin: 1px 0 0;
+  accent-color: var(--green-dark);
+}
+
+.form-error {
+  margin: 0;
+  color: #a3332b;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.profile-caption {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.admin-panel {
+  align-items: start;
+}
+
+.admin-section {
+  display: grid;
+  gap: 10px;
+  padding-top: 15px;
+  border-top: 1px solid var(--line);
+}
+
+.admin-section h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.admin-list-item {
+  display: grid;
+  gap: 9px;
+  padding: 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--ink);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.admin-list-item small,
+.admin-list-item p {
+  display: block;
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.admin-list-item label {
+  display: grid;
+  gap: 5px;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.admin-list-item select {
+  min-height: 34px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+}
+
+.admin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.small-button {
+  min-height: 32px;
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  color: var(--green-dark);
+  cursor: pointer;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.activation-code {
+  margin: 0;
+  padding: 11px;
+  border-radius: 9px;
+  background: var(--subtle);
+  color: var(--ink);
+  font-family: monospace;
+  overflow-wrap: anywhere;
+}
+
+.calendar-override {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.attendance-section {
+  margin: 0 17px 15px;
+  padding: 15px 0 0;
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.attendance-section > p {
+  margin: 0;
+}
+
+.attendance-item {
+  background: var(--panel);
+}
+
+.attendance-item strong {
+  color: var(--ink);
+}
+
+.schedule-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 7px 17px 13px;
+}
+
+.schedule-error {
+  padding: 0 17px 10px;
+}
+
 .group-heading {
   display: flex;
   align-items: center;

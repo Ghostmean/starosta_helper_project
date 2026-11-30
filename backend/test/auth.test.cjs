@@ -1,0 +1,180 @@
+const assert = require('node:assert/strict');
+const { createHmac } = require('node:crypto');
+const test = require('node:test');
+const {
+  parseRegistrationBody,
+  parseTeacherRegistrationBody,
+} = require('../dist/auth.service.js');
+const { isConfiguredAdmin } = require('../dist/admin-access.js');
+const { DatabaseService } = require('../dist/database.service.js');
+const {
+  addIsoDays,
+  isIsoDate,
+  isoWeekday,
+  localSchoolDate,
+} = require('../dist/school-calendar.js');
+const {
+  createSessionToken,
+  verifySessionToken,
+} = require('../dist/session-token.js');
+const { verifyTelegramInitData } = require('../dist/telegram-auth.js');
+
+function signedInitData(botToken, user, authDate) {
+  const parameters = new URLSearchParams({
+    auth_date: String(authDate),
+    query_id: 'sample-query',
+    user: JSON.stringify(user),
+  });
+  const checkString = [...parameters.entries()]
+    .map(([key, value]) => `${key}=${value}`)
+    .sort()
+    .join('\n');
+  const secretKey = createHmac('sha256', 'WebAppData').update(botToken).digest();
+  const hash = createHmac('sha256', secretKey).update(checkString).digest('hex');
+  parameters.set('hash', hash);
+  return parameters.toString();
+}
+
+test('validates signed Telegram init data and rejects tampering or expired data', () => {
+  const botToken = 'test-bot-token';
+  const now = 1_800_000_000;
+  const initData = signedInitData(
+    botToken,
+    { id: 12345, first_name: 'Student', username: 'student' },
+    now,
+  );
+
+  assert.deepEqual(verifyTelegramInitData(initData, botToken, now), {
+    id: 12345,
+    first_name: 'Student',
+    username: 'student',
+  });
+  assert.throws(
+    () => verifyTelegramInitData(initData.replace('Student', 'Attacker'), botToken, now),
+    /Не удалось подтвердить аккаунт Telegram/,
+  );
+  assert.throws(
+    () => verifyTelegramInitData(initData, botToken, now + 24 * 60 * 60 + 1),
+    /Данные Telegram устарели/,
+  );
+});
+
+test('accepts a valid student registration and rejects malformed contact data', () => {
+  const registration = {
+    full_name: 'Иванов Иван Иванович',
+    phone: '+7 900 000-00-00',
+    email: 'Student@example.com',
+    course_name: '3 курс',
+    group_name: '02371-ДБ',
+    personal_data_consent: true,
+  };
+
+  assert.deepEqual(parseRegistrationBody(registration), {
+    full_name: registration.full_name,
+    phone: registration.phone,
+    email: 'student@example.com',
+    course_name: registration.course_name,
+    group_name: registration.group_name,
+  });
+  assert.throws(
+    () => parseRegistrationBody({ ...registration, email: 'not-an-email' }),
+    /корректный адрес/,
+  );
+  assert.throws(
+    () => parseRegistrationBody({ ...registration, full_name: 'Student123' }),
+    /ФИО/,
+  );
+  assert.throws(
+    () => parseRegistrationBody({ ...registration, personal_data_consent: false }),
+    /согласие/,
+  );
+});
+
+test('requires a valid activation code and consent for teacher registration', () => {
+  const registration = {
+    activation_code: 'single-use-code',
+    full_name: 'Иванов Иван Иванович',
+    instructor_name: 'Петров Петр Петрович',
+    personal_data_consent: true,
+  };
+  assert.deepEqual(parseTeacherRegistrationBody(registration), {
+    activation_code: registration.activation_code,
+    full_name: registration.full_name,
+    instructor_name: registration.instructor_name,
+  });
+  assert.throws(
+    () => parseTeacherRegistrationBody({ ...registration, personal_data_consent: false }),
+    /согласие/,
+  );
+  assert.throws(
+    () => parseTeacherRegistrationBody({ ...registration, full_name: 'Teacher 7' }),
+    /ФИО/,
+  );
+});
+
+test('only server-configured Telegram IDs are administrators', () => {
+  const previous = process.env.ADMIN_TELEGRAM_IDS;
+  process.env.ADMIN_TELEGRAM_IDS = '12345, 67890';
+  try {
+    assert.equal(isConfiguredAdmin(12345), true);
+    assert.equal(isConfiguredAdmin('67890'), true);
+    assert.equal(isConfiguredAdmin('99999'), false);
+    process.env.ADMIN_TELEGRAM_IDS = '12345,invalid';
+    assert.throws(() => isConfiguredAdmin('12345'), /ADMIN_TELEGRAM_IDS/);
+  } finally {
+    if (previous === undefined) delete process.env.ADMIN_TELEGRAM_IDS;
+    else process.env.ADMIN_TELEGRAM_IDS = previous;
+  }
+});
+
+test('validates academic dates and maps ISO weekdays correctly', () => {
+  assert.equal(isIsoDate('2026-11-30'), true);
+  assert.equal(isIsoDate('2026-02-30'), false);
+  assert.equal(isoWeekday('2026-11-30'), 1);
+  assert.equal(addIsoDays('2026-11-30', 1), '2026-12-01');
+});
+
+test('uses the configured school timezone for the current calendar date', () => {
+  const previous = process.env.APP_TIMEZONE;
+  process.env.APP_TIMEZONE = 'Asia/Yekaterinburg';
+  try {
+    assert.equal(
+      localSchoolDate(new Date('2025-12-31T20:00:00.000Z')),
+      '2026-01-01',
+    );
+  } finally {
+    if (previous === undefined) delete process.env.APP_TIMEZONE;
+    else process.env.APP_TIMEZONE = previous;
+  }
+});
+
+test('signs expiring sessions and rejects tampered or expired tokens', () => {
+  process.env.AUTH_SESSION_SECRET = 'test-session-secret-with-more-than-32-characters';
+  const now = 1_800_000_000;
+  const token = createSessionToken('42', now);
+
+  assert.equal(verifySessionToken(token, now), '42');
+  assert.throws(() => verifySessionToken(`${token.slice(0, -1)}x`, now), /недействительна/);
+  assert.throws(
+    () => verifySessionToken(token, now + 7 * 24 * 60 * 60),
+    /недействительна/,
+  );
+});
+
+test('reports an explicit unavailable response when database settings are missing', () => {
+  const keys = ['DB_HOST', 'DB_USER', 'DB_PASSWORD', 'DB_NAME'];
+  const previous = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  for (const key of keys) delete process.env[key];
+
+  try {
+    assert.throws(
+      () => new DatabaseService().getPool(),
+      /Регистрация пока недоступна/,
+    );
+  } finally {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  }
+});

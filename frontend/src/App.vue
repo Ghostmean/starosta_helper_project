@@ -1,0 +1,1140 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import './App.css'
+
+type Screen = 'welcome' | 'register' | 'teacher-register' | 'guest-group' | 'schedule' | 'admin'
+type WeekPattern = 'EVERY' | 'TOP' | 'BOTTOM'
+type ProfileRole = 'STUDENT' | 'TEACHER' | 'ADMIN'
+type StudentMark = 'PRESENT' | 'LATE' | 'ABSENT'
+type AbsenceReason = 'ILLNESS' | 'OTHER'
+type GroupRole = 'STAROSTA' | 'DEPUTY'
+
+type Lesson = {
+  day_of_week: number
+  starts_at: string
+  ends_at: string
+  week_pattern: WeekPattern
+  subject: string
+  instructor_name: string | null
+  room: string | null
+  course_name?: string
+  group_name?: string
+}
+
+type ScheduleGroup = {
+  course_name: string
+  group_name: string
+}
+
+type Schedule = {
+  course_name: string
+  group_name: string
+  weekdays: Record<number, string>
+  lessons: Lesson[]
+}
+
+type TeacherSchedule = {
+  instructor_name: string
+  weekdays: Record<number, string>
+  lessons: Lesson[]
+}
+
+type StudentProfile = {
+  role: ProfileRole
+  full_name: string
+  phone: string | null
+  email: string | null
+  course_name: string
+  group_name: string
+  instructor_name?: string
+}
+
+type TodayAttendance = {
+  date: string
+  week_type: 'TOP' | 'BOTTOM'
+  lessons: Array<Lesson & {
+    instance_id: string
+    attendance_id: string | null
+    student_mark: StudentMark | null
+    absence_reason: AbsenceReason | null
+    reviewed_mark: 'EXCUSED' | 'UNEXCUSED' | null
+  }>
+}
+
+type ReviewQueueItem = {
+  attendance_id: string
+  full_name: string
+  course_name: string
+  group_name: string
+  lesson_date: string
+  starts_at: string
+  ends_at: string
+  subject: string
+  student_mark: StudentMark
+  absence_reason: AbsenceReason | null
+}
+
+type GroupStudent = {
+  student_id: string
+  full_name: string
+  roles: GroupRole[]
+}
+
+const weekLabels: Record<WeekPattern, string> = {
+  EVERY: 'Каждую неделю',
+  TOP: 'Верхняя неделя',
+  BOTTOM: 'Нижняя неделя',
+}
+
+const dayLabels: Record<number, string> = {
+  1: 'Пн',
+  2: 'Вт',
+  3: 'Ср',
+  4: 'Чт',
+  5: 'Пт',
+  6: 'Сб',
+  7: 'Вс',
+}
+
+const screen = ref<Screen>('welcome')
+const schedule = ref<Schedule | null>(null)
+const profile = ref<StudentProfile | null>(null)
+const groups = ref<ScheduleGroup[]>([])
+const selectedGroupKey = ref('')
+const selectedDay = ref(currentDayOfWeek())
+const fullName = ref('')
+const phone = ref('')
+const email = ref('')
+const activationCode = ref('')
+const instructors = ref<string[]>([])
+const selectedInstructor = ref('')
+const consentGiven = ref(false)
+const loadingGroups = ref(false)
+const loadingInstructors = ref(false)
+const submitting = ref(false)
+const scheduleLoading = ref(false)
+const error = ref('')
+const attendance = ref<TodayAttendance | null>(null)
+const attendanceError = ref('')
+const absenceReasons = ref<Record<string, AbsenceReason>>({})
+const reviewQueue = ref<ReviewQueueItem[]>([])
+const adminGroups = ref<ScheduleGroup[]>([])
+const selectedAdminGroupKey = ref('')
+const adminStudents = ref<GroupStudent[]>([])
+const teacherCode = ref('')
+const adminMessage = ref('')
+const semesterName = ref('')
+const semesterStartsOn = ref('')
+const semesterEndsOn = ref('')
+const weekAnchorDate = ref('')
+const firstWeekType = ref<'TOP' | 'BOTTOM'>('TOP')
+const overrideDate = ref('')
+const overrideWeekType = ref<'TOP' | 'BOTTOM'>('TOP')
+const controller = new AbortController()
+
+const selectedGroup = computed(
+  () => groups.value.find((group) => groupKey(group) === selectedGroupKey.value) ?? null,
+)
+
+const selectedAdminGroup = computed(
+  () => adminGroups.value.find((group) => groupKey(group) === selectedAdminGroupKey.value) ?? null,
+)
+
+const lessons = computed(
+  () =>
+    schedule.value?.lessons
+      .filter((lesson) => lesson.day_of_week === selectedDay.value)
+      .sort((left, right) => left.starts_at.localeCompare(right.starts_at)) ?? [],
+)
+
+function currentDayOfWeek(): number {
+  const day = new Date().getDay()
+  return day === 0 ? 7 : day
+}
+
+function groupKey(group: ScheduleGroup): string {
+  return `${group.course_name}\u0000${group.group_name}`
+}
+
+function lessonCountLabel(count: number): string {
+  const lastTwoDigits = count % 100
+  if (lastTwoDigits >= 11 && lastTwoDigits <= 14) return 'пар'
+  const lastDigit = count % 10
+  if (lastDigit === 1) return 'пара'
+  if (lastDigit >= 2 && lastDigit <= 4) return 'пары'
+  return 'пар'
+}
+
+async function responseError(response: Response, fallback: string): Promise<string> {
+  try {
+    const body = (await response.json()) as {
+      message?: string | { message?: string }
+      detail?: string
+    }
+    if (typeof body.detail === 'string') return body.detail
+    if (typeof body.message === 'string') return body.message
+    if (body.message && typeof body.message.message === 'string') {
+      return body.message.message
+    }
+  } catch {
+    return fallback
+  }
+  return fallback
+}
+
+async function loadGroups(): Promise<void> {
+  if (groups.value.length) return
+  loadingGroups.value = true
+  error.value = ''
+  try {
+    const response = await fetch('/api/schedule/groups', { signal: controller.signal })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось загрузить список групп.'))
+    }
+    groups.value = (await response.json()) as ScheduleGroup[]
+    if (groups.value.length === 0) throw new Error('В расписании не найдены группы.')
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    error.value = reason instanceof Error ? reason.message : 'Не удалось загрузить группы.'
+  } finally {
+    loadingGroups.value = false
+  }
+}
+
+async function showRegistration(): Promise<void> {
+  screen.value = 'register'
+  await loadGroups()
+}
+
+async function showTeacherRegistration(): Promise<void> {
+  screen.value = 'teacher-register'
+  if (instructors.value.length) return
+  loadingInstructors.value = true
+  error.value = ''
+  try {
+    const response = await fetch('/api/schedule/instructors', { signal: controller.signal })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось загрузить список преподавателей.'))
+    }
+    instructors.value = (await response.json()) as string[]
+    if (instructors.value.length === 0) throw new Error('В расписании не найдены преподаватели.')
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    error.value = reason instanceof Error ? reason.message : 'Не удалось загрузить преподавателей.'
+  } finally {
+    loadingInstructors.value = false
+  }
+}
+
+async function showGuestGroups(): Promise<void> {
+  screen.value = 'guest-group'
+  await loadGroups()
+}
+
+function telegramInitData(): string {
+  return window.Telegram?.WebApp?.initData ?? ''
+}
+
+async function login(): Promise<void> {
+  error.value = ''
+  submitting.value = true
+  try {
+    const response = await fetch('/api/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ initData: telegramInitData() }),
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      if (response.status === 404) {
+        await showRegistration()
+        error.value = 'Профиль не найден. Заполните анкету студента.'
+        return
+      }
+      throw new Error(await responseError(response, 'Не удалось войти.'))
+    }
+    const result = (await response.json()) as { profile: StudentProfile }
+    profile.value = result.profile
+    await loadProfileHome()
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    error.value = reason instanceof Error ? reason.message : 'Не удалось войти.'
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function register(): Promise<void> {
+  if (!selectedGroup.value || !consentGiven.value) return
+  error.value = ''
+  submitting.value = true
+  try {
+    const response = await fetch('/api/auth/register', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        initData: telegramInitData(),
+        full_name: fullName.value,
+        phone: phone.value,
+        email: email.value,
+        personal_data_consent: consentGiven.value,
+        course_name: selectedGroup.value.course_name,
+        group_name: selectedGroup.value.group_name,
+      }),
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось завершить регистрацию.'))
+    }
+    const result = (await response.json()) as { profile: StudentProfile }
+    profile.value = result.profile
+    await loadProfileHome()
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    error.value = reason instanceof Error ? reason.message : 'Не удалось завершить регистрацию.'
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function registerTeacher(): Promise<void> {
+  if (!consentGiven.value || !selectedInstructor.value) return
+  error.value = ''
+  submitting.value = true
+  try {
+    const response = await fetch('/api/auth/register/teacher', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        initData: telegramInitData(),
+        activation_code: activationCode.value,
+        full_name: fullName.value,
+        instructor_name: selectedInstructor.value,
+        personal_data_consent: consentGiven.value,
+      }),
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось завершить регистрацию преподавателя.'))
+    }
+    const result = (await response.json()) as { profile: StudentProfile }
+    profile.value = result.profile
+    await loadProfileHome()
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    error.value = reason instanceof Error
+      ? reason.message
+      : 'Не удалось завершить регистрацию преподавателя.'
+  } finally {
+    submitting.value = false
+  }
+}
+
+async function loadProfileHome(): Promise<void> {
+  if (profile.value?.role === 'ADMIN') {
+    await loadAdminHome()
+  } else if (profile.value?.role === 'TEACHER') {
+    await loadTeacherSchedule()
+  } else {
+    await loadStudentSchedule()
+  }
+}
+
+async function loadStudentSchedule(): Promise<void> {
+  screen.value = 'schedule'
+  scheduleLoading.value = true
+  error.value = ''
+  try {
+    const response = await fetch('/api/schedule', {
+      credentials: 'same-origin',
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось загрузить расписание.'))
+    }
+    schedule.value = (await response.json()) as Schedule
+    screen.value = 'schedule'
+    void loadTodayAttendance()
+    void loadReviewQueue()
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    error.value = reason instanceof Error ? reason.message : 'Не удалось загрузить расписание.'
+  } finally {
+    scheduleLoading.value = false
+  }
+}
+
+async function loadTeacherSchedule(): Promise<void> {
+  scheduleLoading.value = true
+  error.value = ''
+  try {
+    const response = await fetch('/api/schedule/teacher', {
+      credentials: 'same-origin',
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось загрузить расписание преподавателя.'))
+    }
+    const result = (await response.json()) as TeacherSchedule
+    schedule.value = {
+      course_name: 'Расписание преподавателя',
+      group_name: result.instructor_name,
+      weekdays: result.weekdays,
+      lessons: result.lessons,
+    }
+    selectedDay.value = currentDayOfWeek()
+    screen.value = 'schedule'
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    error.value = reason instanceof Error ? reason.message : 'Не удалось загрузить расписание преподавателя.'
+    screen.value = 'schedule'
+  } finally {
+    scheduleLoading.value = false
+  }
+}
+
+async function loadTodayAttendance(): Promise<void> {
+  if (profile.value?.role !== 'STUDENT') return
+  attendanceError.value = ''
+  try {
+    const response = await fetch('/api/attendance/today', {
+      credentials: 'same-origin',
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось загрузить посещаемость на сегодня.'))
+    }
+    attendance.value = (await response.json()) as TodayAttendance
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    attendanceError.value = reason instanceof Error
+      ? reason.message
+      : 'Не удалось загрузить посещаемость на сегодня.'
+  }
+}
+
+async function markAttendance(
+  lesson: TodayAttendance['lessons'][number],
+  studentMark: StudentMark,
+): Promise<void> {
+  const reason = studentMark === 'ABSENT' ? absenceReasons.value[lesson.instance_id] : null
+  if (studentMark === 'ABSENT' && !reason) {
+    attendanceError.value = 'Выберите причину отсутствия.'
+    return
+  }
+  attendanceError.value = ''
+  try {
+    const response = await fetch('/api/attendance/mark', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        instance_id: lesson.instance_id,
+        student_mark: studentMark,
+        absence_reason: reason,
+      }),
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось сохранить отметку.'))
+    }
+    await loadTodayAttendance()
+  } catch (reasonValue: unknown) {
+    if (reasonValue instanceof DOMException && reasonValue.name === 'AbortError') return
+    attendanceError.value = reasonValue instanceof Error
+      ? reasonValue.message
+      : 'Не удалось сохранить отметку.'
+  }
+}
+
+async function loadReviewQueue(): Promise<void> {
+  if (profile.value?.role !== 'STUDENT') return
+  try {
+    const response = await fetch('/api/attendance/review-queue', {
+      credentials: 'same-origin',
+      signal: controller.signal,
+    })
+    if (!response.ok) return
+    reviewQueue.value = (await response.json()) as ReviewQueueItem[]
+  } catch (reason: unknown) {
+    if (!(reason instanceof DOMException && reason.name === 'AbortError')) {
+      attendanceError.value = 'Не удалось загрузить отметки на проверку.'
+    }
+  }
+}
+
+async function reviewAttendance(item: ReviewQueueItem, reviewedMark: 'EXCUSED' | 'UNEXCUSED') {
+  attendanceError.value = ''
+  try {
+    const response = await fetch(`/api/attendance/${item.attendance_id}/review`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({ reviewed_mark: reviewedMark }),
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось проверить отметку.'))
+    }
+    await loadReviewQueue()
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    attendanceError.value = reason instanceof Error
+      ? reason.message
+      : 'Не удалось проверить отметку.'
+  }
+}
+
+async function loadAdminHome(): Promise<void> {
+  screen.value = 'admin'
+  adminMessage.value = ''
+  try {
+    const response = await fetch('/api/admin/groups', {
+      credentials: 'same-origin',
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось загрузить группы для управления.'))
+    }
+    adminGroups.value = (await response.json()) as ScheduleGroup[]
+    if (!selectedAdminGroupKey.value && adminGroups.value.length) {
+      selectedAdminGroupKey.value = groupKey(adminGroups.value[0])
+    }
+    await Promise.all([loadAdminStudents(), loadReviewQueueForAdmin()])
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    error.value = reason instanceof Error ? reason.message : 'Не удалось открыть панель администратора.'
+  }
+}
+
+async function loadAdminStudents(): Promise<void> {
+  if (!selectedAdminGroup.value) {
+    adminStudents.value = []
+    return
+  }
+  const query = new URLSearchParams({
+    course: selectedAdminGroup.value.course_name,
+    group: selectedAdminGroup.value.group_name,
+  })
+  const response = await fetch(`/api/admin/students?${query}`, {
+    credentials: 'same-origin',
+    signal: controller.signal,
+  })
+  if (!response.ok) {
+    throw new Error(await responseError(response, 'Не удалось загрузить студентов группы.'))
+  }
+  adminStudents.value = (await response.json()) as GroupStudent[]
+}
+
+async function loadReviewQueueForAdmin(): Promise<void> {
+  const response = await fetch('/api/attendance/review-queue', {
+    credentials: 'same-origin',
+    signal: controller.signal,
+  })
+  if (!response.ok) {
+    throw new Error(await responseError(response, 'Не удалось загрузить отметки на проверку.'))
+  }
+  reviewQueue.value = (await response.json()) as ReviewQueueItem[]
+}
+
+async function assignGroupRole(student: GroupStudent, role: GroupRole, assigned: boolean) {
+  if (!selectedAdminGroup.value) return
+  adminMessage.value = ''
+  try {
+    const response = await fetch('/api/admin/group-role', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        student_id: student.student_id,
+        course_name: selectedAdminGroup.value.course_name,
+        group_name: selectedAdminGroup.value.group_name,
+        role,
+        assigned,
+      }),
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось изменить роль студента.'))
+    }
+    await loadAdminStudents()
+    adminMessage.value = 'Роль обновлена.'
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    adminMessage.value = reason instanceof Error ? reason.message : 'Не удалось изменить роль.'
+  }
+}
+
+async function createTeacherCode() {
+  adminMessage.value = ''
+  try {
+    const response = await fetch('/api/admin/teacher-codes', {
+      method: 'POST',
+      credentials: 'same-origin',
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось создать код преподавателя.'))
+    }
+    const result = (await response.json()) as { code: string }
+    teacherCode.value = result.code
+    adminMessage.value = 'Одноразовый код действует 24 часа. Скопируйте и передайте преподавателю.'
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    adminMessage.value = reason instanceof Error ? reason.message : 'Не удалось создать код.'
+  }
+}
+
+async function saveSemesterCalendar() {
+  adminMessage.value = ''
+  try {
+    const response = await fetch('/api/admin/semester-calendar', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        name: semesterName.value,
+        starts_on: semesterStartsOn.value,
+        ends_on: semesterEndsOn.value,
+        week_anchor_date: weekAnchorDate.value,
+        first_week_type: firstWeekType.value,
+      }),
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось сохранить учебный календарь.'))
+    }
+    const result = (await response.json()) as { dates_created: number }
+    adminMessage.value = `Сохранён календарь на ${result.dates_created} дней.`
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    adminMessage.value = reason instanceof Error
+      ? reason.message
+      : 'Не удалось сохранить учебный календарь.'
+  }
+}
+
+async function saveCalendarOverride() {
+  adminMessage.value = ''
+  try {
+    const response = await fetch('/api/admin/calendar-date', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        date: overrideDate.value,
+        week_type: overrideWeekType.value,
+      }),
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось изменить тип недели.'))
+    }
+    adminMessage.value = 'Тип недели для даты изменён.'
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    adminMessage.value = reason instanceof Error ? reason.message : 'Не удалось изменить дату.'
+  }
+}
+
+async function loadGuestSchedule(): Promise<void> {
+  if (!selectedGroup.value) return
+  scheduleLoading.value = true
+  error.value = ''
+  const query = new URLSearchParams({
+    course: selectedGroup.value.course_name,
+    group: selectedGroup.value.group_name,
+  })
+  try {
+    const response = await fetch(`/api/schedule?${query}`, { signal: controller.signal })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось загрузить расписание.'))
+    }
+    schedule.value = (await response.json()) as Schedule
+    screen.value = 'schedule'
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    error.value = reason instanceof Error ? reason.message : 'Не удалось загрузить расписание.'
+  } finally {
+    scheduleLoading.value = false
+  }
+}
+
+async function retrySchedule(): Promise<void> {
+  if (profile.value) {
+    await loadProfileHome()
+    return
+  }
+  await loadGuestSchedule()
+}
+
+async function restoreSession(): Promise<void> {
+  try {
+    const response = await fetch('/api/auth/me', {
+      credentials: 'same-origin',
+      signal: controller.signal,
+    })
+    if (!response.ok) return
+    const result = (await response.json()) as { profile: StudentProfile }
+    profile.value = result.profile
+    await loadProfileHome()
+  } catch (reason: unknown) {
+    if (!(reason instanceof DOMException && reason.name === 'AbortError')) {
+      error.value = 'Не удалось проверить сохранённый вход.'
+    }
+  }
+}
+
+async function logout(): Promise<void> {
+  submitting.value = true
+  error.value = ''
+  try {
+    const response = await fetch('/api/auth/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось выйти из аккаунта.'))
+    }
+    profile.value = null
+    schedule.value = null
+    attendance.value = null
+    reviewQueue.value = []
+    screen.value = 'welcome'
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    error.value = reason instanceof Error ? reason.message : 'Не удалось выйти.'
+  } finally {
+    submitting.value = false
+  }
+}
+
+function backToWelcome(): void {
+  error.value = ''
+  screen.value = 'welcome'
+}
+
+onMounted(() => {
+  const webApp = window.Telegram?.WebApp
+  webApp?.ready()
+  webApp?.expand()
+  void restoreSession()
+})
+
+onBeforeUnmount(() => controller.abort())
+</script>
+
+<template>
+  <main class="app-shell">
+    <header class="topbar">
+      <div class="brand-mark" aria-hidden="true">
+        <span />
+        <span />
+        <span />
+      </div>
+      <span class="brand-name">Староста</span>
+      <span class="beta-badge">ТЕСТ</span>
+    </header>
+
+    <section v-if="screen !== 'schedule'" class="welcome">
+      <p class="eyebrow">УЧЁБА ПОД КОНТРОЛЕМ</p>
+      <h1>Учёба —<br />по плану.</h1>
+      <p class="welcome-copy">Расписание, посещаемость и роли группы.</p>
+    </section>
+
+    <section v-if="screen === 'welcome'" class="entry-panel" aria-label="Вход в приложение">
+      <h2>Добро пожаловать</h2>
+      <p class="entry-copy">Войдите в Mini App через Telegram.</p>
+      <button class="primary-button" type="button" :disabled="submitting" @click="login">
+        {{ submitting ? 'Проверяем…' : 'Войти через Telegram' }}
+      </button>
+      <button class="secondary-button" type="button" @click="showRegistration">
+        Зарегистрироваться как студент
+      </button>
+      <button class="secondary-button" type="button" @click="showTeacherRegistration">
+        Регистрация преподавателя
+      </button>
+      <button class="text-button" type="button" @click="showGuestGroups">
+        Посмотреть без входа
+      </button>
+      <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+      <p class="admin-note">Старосту назначает администратор приложения.</p>
+    </section>
+
+    <section v-else-if="screen === 'register'" class="entry-panel" aria-label="Регистрация студента">
+      <button class="back-button" type="button" @click="backToWelcome">← Назад</button>
+      <h2>Регистрация студента</h2>
+      <p class="entry-copy">Заполните данные и выберите свою учебную группу.</p>
+
+      <form class="registration-form" @submit.prevent="register">
+        <label>
+          Учебная группа
+          <select v-model="selectedGroupKey" required :disabled="loadingGroups">
+            <option value="" disabled>
+              {{ loadingGroups ? 'Загружаем группы…' : 'Выберите группу' }}
+            </option>
+            <option
+              v-for="group in groups"
+              :key="groupKey(group)"
+              :value="groupKey(group)"
+            >
+              {{ group.course_name }} · {{ group.group_name }}
+            </option>
+          </select>
+        </label>
+        <label>
+          ФИО
+          <input
+            v-model.trim="fullName"
+            autocomplete="name"
+            maxlength="200"
+            placeholder="Иванов Иван Иванович"
+            required
+          />
+        </label>
+        <label>
+          Номер телефона
+          <input
+            v-model.trim="phone"
+            autocomplete="tel"
+            inputmode="tel"
+            maxlength="32"
+            placeholder="+7 900 000-00-00"
+            required
+          />
+        </label>
+        <label>
+          Электронная почта
+          <input
+            v-model.trim="email"
+            autocomplete="email"
+            type="email"
+            maxlength="254"
+            placeholder="name@example.com"
+            required
+          />
+        </label>
+        <label class="consent-label">
+          <input v-model="consentGiven" type="checkbox" required />
+          <span>Согласен(на) на сохранение указанных данных для работы приложения.</span>
+        </label>
+        <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+        <p class="admin-note">Назначить старостой может только администратор.</p>
+        <button
+          class="primary-button"
+          type="submit"
+          :disabled="submitting || loadingGroups || !selectedGroupKey || !consentGiven"
+        >
+          {{ submitting ? 'Регистрируем…' : 'Создать профиль' }}
+        </button>
+      </form>
+    </section>
+
+    <section
+      v-else-if="screen === 'teacher-register'"
+      class="entry-panel"
+      aria-label="Регистрация преподавателя"
+    >
+      <button class="back-button" type="button" @click="backToWelcome">← Назад</button>
+      <h2>Регистрация преподавателя</h2>
+      <p class="entry-copy">Попросите администратора выдать одноразовый код активации.</p>
+      <form class="registration-form" @submit.prevent="registerTeacher">
+        <label>
+          Код активации
+          <input v-model.trim="activationCode" autocomplete="one-time-code" required maxlength="128" />
+        </label>
+        <label>
+          ФИО
+          <input
+            v-model.trim="fullName"
+            autocomplete="name"
+            maxlength="200"
+            placeholder="Иванов Иван Иванович"
+            required
+          />
+        </label>
+        <label>
+          Имя в расписании
+          <select v-model="selectedInstructor" required :disabled="loadingInstructors">
+            <option value="" disabled>
+              {{ loadingInstructors ? 'Загружаем преподавателей…' : 'Выберите себя в расписании' }}
+            </option>
+            <option v-for="instructor in instructors" :key="instructor" :value="instructor">
+              {{ instructor }}
+            </option>
+          </select>
+        </label>
+        <label class="consent-label">
+          <input v-model="consentGiven" type="checkbox" required />
+          <span>Согласен(на) на сохранение указанных данных для работы приложения.</span>
+        </label>
+        <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+        <button
+          class="primary-button"
+          type="submit"
+          :disabled="submitting || loadingInstructors || !selectedInstructor || !consentGiven"
+        >
+          {{ submitting ? 'Активируем…' : 'Активировать профиль' }}
+        </button>
+      </form>
+    </section>
+
+    <section v-else-if="screen === 'guest-group'" class="entry-panel" aria-label="Выбор группы">
+      <button class="back-button" type="button" @click="backToWelcome">← Назад</button>
+      <h2>Просмотр расписания</h2>
+      <p class="entry-copy">Выберите группу — вход для просмотра не нужен.</p>
+      <label class="registration-form">
+        Учебная группа
+        <select v-model="selectedGroupKey" :disabled="loadingGroups">
+          <option value="" disabled>
+            {{ loadingGroups ? 'Загружаем группы…' : 'Выберите группу' }}
+          </option>
+          <option
+            v-for="group in groups"
+            :key="groupKey(group)"
+            :value="groupKey(group)"
+          >
+            {{ group.course_name }} · {{ group.group_name }}
+          </option>
+        </select>
+      </label>
+      <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+      <button
+        class="primary-button"
+        type="button"
+        :disabled="scheduleLoading || !selectedGroupKey"
+        @click="loadGuestSchedule"
+      >
+        {{ scheduleLoading ? 'Загружаем…' : 'Показать расписание' }}
+      </button>
+    </section>
+
+    <section v-else-if="screen === 'admin'" class="entry-panel admin-panel" aria-label="Панель администратора">
+      <h2>Администрирование</h2>
+      <p class="entry-copy">Высший уровень доступа. Назначайте роли, активируйте преподавателей и настройте календарь.</p>
+
+      <section class="admin-section">
+        <h3>Роли студентов</h3>
+        <label>
+          Учебная группа
+          <select v-model="selectedAdminGroupKey" @change="loadAdminStudents">
+            <option v-for="group in adminGroups" :key="groupKey(group)" :value="groupKey(group)">
+              {{ group.course_name }} · {{ group.group_name }}
+            </option>
+          </select>
+        </label>
+        <article v-for="student in adminStudents" :key="student.student_id" class="admin-list-item">
+          <span>{{ student.full_name }} <small>{{ student.roles.length ? student.roles.join(', ') : 'Студент' }}</small></span>
+          <div class="admin-actions">
+            <button type="button" class="small-button" @click="assignGroupRole(student, 'STAROSTA', !student.roles.includes('STAROSTA'))">
+              {{ student.roles.includes('STAROSTA') ? 'Снять старосту' : 'Назначить старостой' }}
+            </button>
+            <button type="button" class="small-button" @click="assignGroupRole(student, 'DEPUTY', !student.roles.includes('DEPUTY'))">
+              {{ student.roles.includes('DEPUTY') ? 'Снять зам.' : 'Назначить зам.' }}
+            </button>
+          </div>
+        </article>
+        <p v-if="adminStudents.length === 0" class="entry-copy">В группе пока нет зарегистрированных студентов.</p>
+      </section>
+
+      <section class="admin-section">
+        <h3>Код преподавателя</h3>
+        <button class="secondary-button" type="button" @click="createTeacherCode">
+          Создать одноразовый код на 24 часа
+        </button>
+        <p v-if="teacherCode" class="activation-code">{{ teacherCode }}</p>
+      </section>
+
+      <section class="admin-section">
+        <h3>Календарь семестра</h3>
+        <p class="entry-copy">Укажите начало семестра и дату понедельника первой недели. Исключения можно исправить ниже.</p>
+        <form class="registration-form" @submit.prevent="saveSemesterCalendar">
+          <label>Название семестра<input v-model.trim="semesterName" required maxlength="50" /></label>
+          <label>Начало семестра<input v-model="semesterStartsOn" type="date" required /></label>
+          <label>Конец семестра<input v-model="semesterEndsOn" type="date" required /></label>
+          <label>Понедельник первой недели<input v-model="weekAnchorDate" type="date" required /></label>
+          <label>
+            Тип первой недели
+            <select v-model="firstWeekType">
+              <option value="TOP">Верхняя</option>
+              <option value="BOTTOM">Нижняя</option>
+            </select>
+          </label>
+          <button class="primary-button" type="submit">Сохранить календарь</button>
+        </form>
+        <form class="registration-form calendar-override" @submit.prevent="saveCalendarOverride">
+          <label>Изменить тип недели для даты<input v-model="overrideDate" type="date" required /></label>
+          <label>
+            Тип недели
+            <select v-model="overrideWeekType">
+              <option value="TOP">Верхняя</option>
+              <option value="BOTTOM">Нижняя</option>
+            </select>
+          </label>
+          <button class="small-button" type="submit">Изменить дату</button>
+        </form>
+      </section>
+
+      <section class="admin-section" v-if="reviewQueue.length">
+        <h3>Отсутствия на проверку</h3>
+        <article v-for="item in reviewQueue" :key="item.attendance_id" class="admin-list-item">
+          <span>{{ item.lesson_date }} · {{ item.group_name }} · {{ item.full_name }} · {{ item.subject }}</span>
+          <div class="admin-actions">
+            <button class="small-button" type="button" @click="reviewAttendance(item, 'EXCUSED')">Уважительная</button>
+            <button class="small-button" type="button" @click="reviewAttendance(item, 'UNEXCUSED')">Неуважительная</button>
+          </div>
+        </article>
+      </section>
+      <p v-if="adminMessage" class="entry-copy" role="status">{{ adminMessage }}</p>
+      <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+      <button class="text-button" type="button" :disabled="submitting" @click="logout">Выйти из аккаунта</button>
+    </section>
+
+    <section v-else class="schedule-panel" aria-label="Расписание группы">
+      <template v-if="schedule">
+      <div class="group-heading">
+        <div>
+          <p class="eyebrow muted">{{ schedule?.course_name }}</p>
+          <h2>{{ schedule?.group_name }}</h2>
+          <p v-if="profile" class="profile-caption">{{ profile.full_name }}</p>
+        </div>
+        <span class="calendar-icon" aria-hidden="true">▦</span>
+      </div>
+
+      <nav class="day-picker" aria-label="Выбрать день недели">
+        <button
+          v-for="(name, day) in schedule?.weekdays"
+          :key="day"
+          :class="['day-button', { selected: selectedDay === Number(day) }]"
+          type="button"
+          :aria-pressed="selectedDay === Number(day)"
+          :aria-label="name"
+          @click="selectedDay = Number(day)"
+        >
+          {{ dayLabels[Number(day)] }}
+        </button>
+      </nav>
+
+      <div class="lesson-list">
+        <div class="day-title">
+          <h3>{{ schedule?.weekdays[selectedDay] }}</h3>
+          <span>{{ lessons.length }} {{ lessonCountLabel(lessons.length) }}</span>
+        </div>
+
+        <article
+          v-for="(lesson, index) in lessons"
+          :key="`${lesson.starts_at}-${index}`"
+          class="lesson-card"
+        >
+          <div class="lesson-time">
+            <strong>{{ lesson.starts_at.slice(0, 5) }}</strong>
+            <span>{{ lesson.ends_at.slice(0, 5) }}</span>
+            <i aria-hidden="true" />
+          </div>
+          <div class="lesson-details">
+            <span :class="`week-tag week-${lesson.week_pattern.toLowerCase()}`">
+              {{ weekLabels[lesson.week_pattern] }}
+            </span>
+            <p v-if="lesson.group_name" class="lesson-meta">
+              {{ lesson.course_name }} · {{ lesson.group_name }}
+            </p>
+            <h4>{{ lesson.subject }}</h4>
+            <p v-if="lesson.instructor_name" class="lesson-meta">
+              {{ lesson.instructor_name }}
+            </p>
+            <p v-if="lesson.room" class="room-tag">⌖ {{ lesson.room }}</p>
+          </div>
+        </article>
+
+        <div v-if="lessons.length === 0" class="empty-state">
+          <span aria-hidden="true">✳</span>
+          <p>В этот день пар нет.<br />Можно выдохнуть.</p>
+        </div>
+      </div>
+      <section v-if="profile?.role === 'STUDENT'" class="admin-section attendance-section">
+        <h3>Посещаемость на сегодня</h3>
+        <p v-if="attendance">
+          {{ attendance.date }} · {{ attendance.week_type === 'TOP' ? 'верхняя' : 'нижняя' }} неделя
+        </p>
+        <p v-if="attendanceError" class="form-error" role="alert">{{ attendanceError }}</p>
+        <p v-if="attendance && attendance.lessons.length === 0" class="entry-copy">
+          На сегодня занятий по календарю нет.
+        </p>
+        <article
+          v-for="lesson in attendance?.lessons"
+          :key="lesson.instance_id"
+          class="admin-list-item attendance-item"
+        >
+          <div>
+            <strong>{{ lesson.starts_at.slice(0, 5) }} · {{ lesson.subject }}</strong>
+            <p>{{ lesson.student_mark ? `Отметка: ${lesson.student_mark}` : 'Отметка не отправлена' }}
+              <span v-if="lesson.reviewed_mark"> · {{ lesson.reviewed_mark === 'EXCUSED' ? 'Уважительная' : 'Неуважительная' }}</span>
+            </p>
+          </div>
+          <label v-if="!lesson.reviewed_mark">
+            Если отсутствуете
+            <select v-model="absenceReasons[lesson.instance_id]">
+              <option value="" disabled>Укажите причину</option>
+              <option value="ILLNESS">Болезнь</option>
+              <option value="OTHER">Другая причина</option>
+            </select>
+          </label>
+          <div v-if="!lesson.reviewed_mark" class="admin-actions">
+            <button type="button" class="small-button" @click="markAttendance(lesson, 'PRESENT')">Был(а)</button>
+            <button type="button" class="small-button" @click="markAttendance(lesson, 'LATE')">Опоздал(а)</button>
+            <button type="button" class="small-button" @click="markAttendance(lesson, 'ABSENT')">Отсутствовал(а)</button>
+          </div>
+        </article>
+        <div v-if="reviewQueue.length" class="admin-section">
+          <h3>Отметки группы на проверку</h3>
+          <article v-for="item in reviewQueue" :key="item.attendance_id" class="admin-list-item">
+            <span>{{ item.full_name }} · {{ item.subject }} · {{ item.absence_reason === 'ILLNESS' ? 'болезнь' : 'другая причина' }}</span>
+            <div class="admin-actions">
+              <button class="small-button" type="button" @click="reviewAttendance(item, 'EXCUSED')">Уважительная</button>
+              <button class="small-button" type="button" @click="reviewAttendance(item, 'UNEXCUSED')">Неуважительная</button>
+            </div>
+          </article>
+        </div>
+      </section>
+      <p v-if="error" class="form-error schedule-error" role="alert">{{ error }}</p>
+      <div class="schedule-actions">
+        <button v-if="profile" class="text-button" type="button" :disabled="submitting" @click="logout">
+          Выйти из аккаунта
+        </button>
+        <button v-else class="text-button" type="button" @click="showGuestGroups">
+          Выбрать другую группу
+        </button>
+        <button class="back-button" type="button" @click="backToWelcome">На главную</button>
+      </div>
+      </template>
+      <div v-else class="error-state" role="alert">
+        <h2>Расписание временно недоступно</h2>
+        <p>{{ error || 'Не удалось загрузить расписание.' }}</p>
+        <button class="retry-button" type="button" :disabled="scheduleLoading" @click="retrySchedule">
+          {{ scheduleLoading ? 'Загружаем…' : 'Попробовать ещё раз' }}
+        </button>
+        <button
+          v-if="profile"
+          class="text-button"
+          type="button"
+          :disabled="submitting"
+          @click="logout"
+        >
+          Выйти из аккаунта
+        </button>
+        <button v-else class="text-button" type="button" @click="showGuestGroups">
+          Выбрать другую группу
+        </button>
+      </div>
+    </section>
+
+    <footer class="app-footer">
+      <span class="footer-dot" />
+      Версия для учебной группы
+    </footer>
+  </main>
+</template>

@@ -1,4 +1,4 @@
--- Requires MySQL 8.0.16+ for enforced CHECK constraints.
+-- Compatible with MySQL 8.0.16+ and MariaDB 10.4+ (enforced CHECK constraints).
 -- Store application timestamps in UTC.
 
 CREATE TABLE semesters (
@@ -9,7 +9,7 @@ CREATE TABLE semesters (
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     CONSTRAINT semesters_valid_dates CHECK (ends_on >= starts_on),
     CONSTRAINT semesters_name_unique UNIQUE (name)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE semester_week_calendar (
     semester_id BIGINT NOT NULL,
@@ -18,14 +18,15 @@ CREATE TABLE semester_week_calendar (
     PRIMARY KEY (semester_id, calendar_date),
     CONSTRAINT semester_week_calendar_semester_fk
         FOREIGN KEY (semester_id) REFERENCES semesters(id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE study_groups (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     name VARCHAR(80) NOT NULL,
+    course_name VARCHAR(80) NOT NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    CONSTRAINT study_groups_name_unique UNIQUE (name)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+    CONSTRAINT study_groups_course_name_unique UNIQUE (course_name, name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE app_users (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -35,18 +36,54 @@ CREATE TABLE app_users (
     last_name VARCHAR(128),
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     CONSTRAINT app_users_telegram_user_unique UNIQUE (telegram_user_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE students (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     app_user_id BIGINT,
     full_name VARCHAR(200) NOT NULL,
     student_number VARCHAR(50),
+    phone_number VARCHAR(32),
+    email VARCHAR(254),
+    personal_data_consent_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     CONSTRAINT students_app_user_unique UNIQUE (app_user_id),
+    CONSTRAINT students_email_unique UNIQUE (email),
     CONSTRAINT students_app_user_fk
         FOREIGN KEY (app_user_id) REFERENCES app_users(id) ON DELETE SET NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE teachers (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    app_user_id BIGINT NOT NULL,
+    full_name VARCHAR(200) NOT NULL,
+    instructor_name VARCHAR(200) NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    CONSTRAINT teachers_app_user_unique UNIQUE (app_user_id),
+    CONSTRAINT teachers_instructor_name_unique UNIQUE (instructor_name),
+    CONSTRAINT teachers_app_user_fk
+        FOREIGN KEY (app_user_id) REFERENCES app_users(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE teacher_activation_codes (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    code_hash CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    created_by_user_id BIGINT NOT NULL,
+    expires_at DATETIME(6) NOT NULL,
+    used_by_user_id BIGINT,
+    used_at DATETIME(6),
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    CONSTRAINT teacher_activation_codes_hash_unique UNIQUE (code_hash),
+    CONSTRAINT teacher_activation_codes_usage_check CHECK (
+        (used_by_user_id IS NULL AND used_at IS NULL)
+        OR (used_by_user_id IS NOT NULL AND used_at IS NOT NULL)
+    ),
+    CONSTRAINT teacher_activation_codes_created_by_fk
+        FOREIGN KEY (created_by_user_id) REFERENCES app_users(id) ON DELETE RESTRICT,
+    CONSTRAINT teacher_activation_codes_used_by_fk
+        FOREIGN KEY (used_by_user_id) REFERENCES app_users(id) ON DELETE RESTRICT,
+    INDEX teacher_activation_codes_expiry_idx (expires_at, used_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE group_memberships (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -64,7 +101,7 @@ CREATE TABLE group_memberships (
     CONSTRAINT group_memberships_student_fk
         FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE RESTRICT,
     INDEX group_memberships_active_idx (group_id, student_id, starts_on, ends_on)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE group_roles (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -78,7 +115,7 @@ CREATE TABLE group_roles (
         UNIQUE (membership_id, role, starts_on),
     CONSTRAINT group_roles_membership_fk
         FOREIGN KEY (membership_id) REFERENCES group_memberships(id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE schedule_imports (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -104,7 +141,7 @@ CREATE TABLE schedule_imports (
         FOREIGN KEY (semester_id) REFERENCES semesters(id) ON DELETE RESTRICT,
     CONSTRAINT schedule_imports_uploaded_by_fk
         FOREIGN KEY (uploaded_by_user_id) REFERENCES app_users(id) ON DELETE SET NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE lesson_templates (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -123,7 +160,7 @@ CREATE TABLE lesson_templates (
     CONSTRAINT lesson_templates_import_fk
         FOREIGN KEY (schedule_import_id) REFERENCES schedule_imports(id) ON DELETE RESTRICT,
     INDEX lesson_templates_import_idx (schedule_import_id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE lesson_template_groups (
     lesson_template_id BIGINT NOT NULL,
@@ -133,15 +170,19 @@ CREATE TABLE lesson_template_groups (
         FOREIGN KEY (lesson_template_id) REFERENCES lesson_templates(id) ON DELETE CASCADE,
     CONSTRAINT lesson_template_groups_group_fk
         FOREIGN KEY (group_id) REFERENCES study_groups(id) ON DELETE RESTRICT
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE lesson_instances (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    source_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
     lesson_template_id BIGINT,
     original_date DATE,
     lesson_date DATE NOT NULL,
     starts_at TIME NOT NULL,
     ends_at TIME NOT NULL,
+    subject VARCHAR(200) NOT NULL,
+    instructor_name VARCHAR(200),
+    room VARCHAR(100),
     status ENUM('SCHEDULED', 'CANCELLED') NOT NULL DEFAULT 'SCHEDULED',
     cancellation_reason TEXT,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
@@ -154,10 +195,11 @@ CREATE TABLE lesson_instances (
         CHECK (status = 'CANCELLED' OR cancellation_reason IS NULL),
     CONSTRAINT lesson_instances_template_origin_unique
         UNIQUE (lesson_template_id, original_date),
+    CONSTRAINT lesson_instances_source_key_unique UNIQUE (source_key),
     CONSTRAINT lesson_instances_template_fk
         FOREIGN KEY (lesson_template_id) REFERENCES lesson_templates(id) ON DELETE RESTRICT,
     INDEX lesson_instances_date_idx (lesson_date, starts_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE lesson_instance_groups (
     lesson_instance_id BIGINT NOT NULL,
@@ -167,7 +209,7 @@ CREATE TABLE lesson_instance_groups (
         FOREIGN KEY (lesson_instance_id) REFERENCES lesson_instances(id) ON DELETE CASCADE,
     CONSTRAINT lesson_instance_groups_group_fk
         FOREIGN KEY (group_id) REFERENCES study_groups(id) ON DELETE RESTRICT
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE attendance (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -194,7 +236,7 @@ CREATE TABLE attendance (
     CONSTRAINT attendance_reviewed_by_fk
         FOREIGN KEY (reviewed_by_user_id) REFERENCES app_users(id) ON DELETE RESTRICT,
     INDEX attendance_student_idx (student_id, submitted_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE telegram_chats (
     id BIGINT NOT NULL PRIMARY KEY,
@@ -202,7 +244,7 @@ CREATE TABLE telegram_chats (
     chat_type VARCHAR(32) NOT NULL DEFAULT 'group',
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     linked_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE telegram_chat_groups (
     telegram_chat_id BIGINT NOT NULL,
@@ -212,4 +254,4 @@ CREATE TABLE telegram_chat_groups (
         FOREIGN KEY (telegram_chat_id) REFERENCES telegram_chats(id) ON DELETE CASCADE,
     CONSTRAINT telegram_chat_groups_group_fk
         FOREIGN KEY (group_id) REFERENCES study_groups(id) ON DELETE CASCADE
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

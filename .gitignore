@@ -8,6 +8,7 @@ venv/
 .env
 .env.*
 !.env.example
+deploy/db-root-password
 
 # Node.js
 node_modules/

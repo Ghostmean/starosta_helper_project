@@ -1,4 +1,24 @@
 services:
+  db:
+    image: mariadb:10.11
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: ${DB_NAME:?Set DB_NAME in deploy/.env}
+      MARIADB_USER: ${DB_USER:?Set DB_USER in deploy/.env}
+      MARIADB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in deploy/.env}
+      MARIADB_ROOT_PASSWORD_FILE: /run/secrets/db_root_password
+    secrets:
+      - db_root_password
+    volumes:
+      - mariadb_data:/var/lib/mysql
+      - ../database/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
   web:
     build:
       context: ..
@@ -7,6 +27,8 @@ services:
     env_file:
       - .env
     environment:
+      DB_HOST: db
+      DB_PORT: 3306
       SCHEDULE_XLS_PATH: /app/data/schedule.xls
       FRONTEND_DIST: /app/frontend-dist
     volumes:
@@ -16,36 +38,22 @@ services:
     healthcheck:
       test:
         - CMD
-        - python
-        - -c
-        - "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/api/health', timeout=3)"
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:8000/api/health').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"
       interval: 30s
       timeout: 5s
       retries: 3
       start_period: 20s
-
-  bot:
-    build:
-      context: ..
-      dockerfile: Dockerfile
-    restart: unless-stopped
-    profiles: ["bot"]
-    env_file:
-      - .env
-    environment:
-      SCHEDULE_XLS_PATH: /app/data/schedule.xls
-    volumes:
-      - ../schedule.xls:/app/data/schedule.xls:ro
-    command: ["python", "-m", "backend.bot"]
     depends_on:
-      web:
+      db:
         condition: service_healthy
 
   caddy:
     image: caddy:2-alpine
     restart: unless-stopped
-    env_file:
-      - .env
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN in deploy/.env}
     ports:
       - "80:80"
       - "443:443"
@@ -59,5 +67,10 @@ services:
         condition: service_healthy
 
 volumes:
+  mariadb_data:
   caddy_data:
   caddy_config:
+
+secrets:
+  db_root_password:
+    file: ./db-root-password
