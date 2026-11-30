@@ -38,6 +38,7 @@ export type ProfileRole = 'STUDENT' | 'TEACHER' | 'ADMIN';
 
 export interface StudentProfile {
   role: ProfileRole;
+  is_admin?: boolean;
   full_name: string;
   phone: string | null;
   email: string | null;
@@ -144,14 +145,7 @@ export class AuthService {
       const appUserId = await this.upsertTelegramUser(telegramUser);
       return {
         token: createSessionToken(appUserId),
-        profile: {
-          role: 'ADMIN',
-          full_name: [telegramUser.first_name, telegramUser.last_name].filter(Boolean).join(' '),
-          phone: null,
-          email: null,
-          course_name: '',
-          group_name: '',
-        },
+        profile: await this.getProfile(appUserId),
       };
     }
 
@@ -214,9 +208,6 @@ export class AuthService {
   ): Promise<{ token: string; profile: StudentProfile }> {
     const telegramUser = this.verifyInitData(initData);
     assertSessionConfiguration();
-    if (isConfiguredAdmin(telegramUser.id)) {
-      throw new ConflictException('Администратор не регистрируется как студент.');
-    }
     const selectedGroup = this.findScheduleGroup(
       registration.course_name,
       registration.group_name,
@@ -279,6 +270,7 @@ export class AuthService {
         token: createSessionToken(appUserId),
         profile: {
           role: 'STUDENT',
+          is_admin: isConfiguredAdmin(telegramUser.id),
           full_name: registration.full_name,
           phone: registration.phone,
           email: registration.email,
@@ -415,35 +407,7 @@ export class AuthService {
     );
     const user = userRows[0];
     if (!user) throw new NotFoundException('Профиль пользователя не найден.');
-    if (isConfiguredAdmin(String(user.telegram_user_id))) {
-      return {
-        role: 'ADMIN',
-        full_name: [user.first_name, user.last_name].filter(Boolean).join(' '),
-        phone: null,
-        email: null,
-        course_name: '',
-        group_name: '',
-      };
-    }
-
-    const [teacherRows] = await this.database.getPool().execute<TeacherProfileRow[]>(
-      `SELECT app_user_id, full_name, instructor_name
-       FROM teachers
-       WHERE app_user_id = ?
-       LIMIT 1`,
-      [appUserId],
-    );
-    if (teacherRows[0]) {
-      return {
-        role: 'TEACHER',
-        full_name: teacherRows[0].full_name,
-        phone: null,
-        email: null,
-        course_name: '',
-        group_name: '',
-        instructor_name: teacherRows[0].instructor_name,
-      };
-    }
+    const isAdmin = isConfiguredAdmin(String(user.telegram_user_id));
 
     const currentDate = localSchoolDate();
     const [rows] = await this.database.getPool().execute<StudentProfileRow[]>(
@@ -460,8 +424,40 @@ export class AuthService {
        LIMIT 1`,
       [appUserId, currentDate, currentDate],
     );
-    if (!rows[0]) throw new NotFoundException('Активный профиль студента не найден.');
-    return this.toStudentProfile(rows[0]);
+    if (rows[0]) return this.toStudentProfile(rows[0], isAdmin);
+
+    const [teacherRows] = await this.database.getPool().execute<TeacherProfileRow[]>(
+      `SELECT app_user_id, full_name, instructor_name
+       FROM teachers
+       WHERE app_user_id = ?
+       LIMIT 1`,
+      [appUserId],
+    );
+    if (teacherRows[0]) {
+      return {
+        role: 'TEACHER',
+        is_admin: isAdmin,
+        full_name: teacherRows[0].full_name,
+        phone: null,
+        email: null,
+        course_name: '',
+        group_name: '',
+        instructor_name: teacherRows[0].instructor_name,
+      };
+    }
+
+    if (isAdmin) {
+      return {
+        role: 'ADMIN',
+        is_admin: true,
+        full_name: [user.first_name, user.last_name].filter(Boolean).join(' '),
+        phone: null,
+        email: null,
+        course_name: '',
+        group_name: '',
+      };
+    }
+    throw new NotFoundException('Активный профиль студента не найден.');
   }
 
   private async upsertTelegramUser(user: TelegramUser): Promise<string> {
@@ -498,9 +494,13 @@ export class AuthService {
       );
   }
 
-  private toStudentProfile(row: StudentProfileRow): StudentProfile {
+  private toStudentProfile(
+    row: StudentProfileRow,
+    isAdmin = false,
+  ): StudentProfile {
     return {
       role: 'STUDENT',
+      is_admin: isAdmin,
       full_name: row.full_name,
       phone: row.phone_number,
       email: row.email,

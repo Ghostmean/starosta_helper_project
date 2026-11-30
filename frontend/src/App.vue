@@ -41,6 +41,7 @@ type TeacherSchedule = {
 
 type StudentProfile = {
   role: ProfileRole
+  is_admin?: boolean
   full_name: string
   phone: string | null
   email: string | null
@@ -100,6 +101,7 @@ const screen = ref<Screen>('welcome')
 const schedule = ref<Schedule | null>(null)
 const profile = ref<StudentProfile | null>(null)
 const groups = ref<ScheduleGroup[]>([])
+const selectedCourseName = ref('')
 const selectedGroupKey = ref('')
 const selectedDay = ref(currentDayOfWeek())
 const fullName = ref('')
@@ -134,6 +136,16 @@ const controller = new AbortController()
 
 const selectedGroup = computed(
   () => groups.value.find((group) => groupKey(group) === selectedGroupKey.value) ?? null,
+)
+
+const courses = computed(() =>
+  [...new Set(groups.value.map((group) => group.course_name))].sort((a, b) =>
+    a.localeCompare(b, 'ru'),
+  ),
+)
+
+const registrationGroups = computed(() =>
+  groups.value.filter((group) => group.course_name === selectedCourseName.value),
 )
 
 const selectedAdminGroup = computed(
@@ -203,6 +215,8 @@ async function loadGroups(): Promise<void> {
 
 async function showRegistration(): Promise<void> {
   screen.value = 'register'
+  selectedCourseName.value = ''
+  selectedGroupKey.value = ''
   await loadGroups()
 }
 
@@ -772,17 +786,43 @@ onBeforeUnmount(() => controller.abort())
 
       <form class="registration-form" @submit.prevent="register">
         <label>
-          Учебная группа
-          <select v-model="selectedGroupKey" required :disabled="loadingGroups">
+          Курс
+          <select
+            v-model="selectedCourseName"
+            required
+            :disabled="loadingGroups"
+            @change="selectedGroupKey = ''"
+          >
             <option value="" disabled>
-              {{ loadingGroups ? 'Загружаем группы…' : 'Выберите группу' }}
+              {{ loadingGroups ? 'Загружаем курсы…' : 'Сначала выберите курс' }}
+            </option>
+            <option v-for="course in courses" :key="course" :value="course">
+              {{ course }}
+            </option>
+          </select>
+        </label>
+        <label>
+          Группа
+          <select
+            v-model="selectedGroupKey"
+            required
+            :disabled="loadingGroups || !selectedCourseName"
+          >
+            <option value="" disabled>
+              {{
+                loadingGroups
+                  ? 'Загружаем группы…'
+                  : selectedCourseName
+                    ? 'Выберите группу'
+                    : 'Сначала выберите курс'
+              }}
             </option>
             <option
-              v-for="group in groups"
+              v-for="group in registrationGroups"
               :key="groupKey(group)"
               :value="groupKey(group)"
             >
-              {{ group.course_name }} · {{ group.group_name }}
+              {{ group.group_name }}
             </option>
           </select>
         </label>
@@ -916,6 +956,22 @@ onBeforeUnmount(() => controller.abort())
     <section v-else-if="screen === 'admin'" class="entry-panel admin-panel" aria-label="Панель администратора">
       <h2>Администрирование</h2>
       <p class="entry-copy">Высший уровень доступа. Назначайте роли, активируйте преподавателей и настройте календарь.</p>
+      <button
+        v-if="profile?.role === 'STUDENT'"
+        class="secondary-button"
+        type="button"
+        @click="loadStudentSchedule"
+      >
+        Перейти в режим старосты
+      </button>
+      <button
+        v-else-if="profile?.role === 'ADMIN'"
+        class="secondary-button"
+        type="button"
+        @click="showRegistration"
+      >
+        Создать профиль студента
+      </button>
 
       <section class="admin-section">
         <h3>Роли студентов</h3>
@@ -1107,6 +1163,14 @@ onBeforeUnmount(() => controller.abort())
         </button>
         <button v-else class="text-button" type="button" @click="showGuestGroups">
           Выбрать другую группу
+        </button>
+        <button
+          v-if="profile?.is_admin"
+          class="text-button"
+          type="button"
+          @click="loadAdminHome"
+        >
+          Администрирование
         </button>
         <button class="back-button" type="button" @click="backToWelcome">На главную</button>
       </div>

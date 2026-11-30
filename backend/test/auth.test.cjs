@@ -2,6 +2,7 @@ const assert = require('node:assert/strict');
 const { createHmac } = require('node:crypto');
 const test = require('node:test');
 const {
+  AuthService,
   parseRegistrationBody,
   parseTeacherRegistrationBody,
 } = require('../dist/auth.service.js');
@@ -124,6 +125,45 @@ test('only server-configured Telegram IDs are administrators', () => {
   } finally {
     if (previous === undefined) delete process.env.ADMIN_TELEGRAM_IDS;
     else process.env.ADMIN_TELEGRAM_IDS = previous;
+  }
+});
+
+test('allows an administrator with an active student profile to use student mode', async () => {
+  const previousAdminIds = process.env.ADMIN_TELEGRAM_IDS;
+  const previousTimezone = process.env.APP_TIMEZONE;
+  process.env.ADMIN_TELEGRAM_IDS = '12345';
+  process.env.APP_TIMEZONE = 'Asia/Irkutsk';
+
+  const pool = {
+    async execute(query) {
+      if (query.includes('SELECT telegram_user_id, first_name, last_name')) {
+        return [[{ telegram_user_id: '12345', first_name: 'Иван', last_name: 'Иванов' }]];
+      }
+      if (query.includes('JOIN students s ON s.app_user_id = au.id')) {
+        return [[{
+          app_user_id: '42',
+          full_name: 'Иван Иванов',
+          phone_number: '+7 900 000-00-00',
+          email: 'ivan@example.com',
+          course_name: '3 курс',
+          group_name: '02371-ДБ',
+        }]];
+      }
+      throw new Error(`Unexpected query: ${query}`);
+    },
+  };
+  const authService = new AuthService({ getPool: () => pool }, {});
+
+  try {
+    const profile = await authService.getProfile('42');
+    assert.equal(profile.role, 'STUDENT');
+    assert.equal(profile.is_admin, true);
+    assert.equal(profile.group_name, '02371-ДБ');
+  } finally {
+    if (previousAdminIds === undefined) delete process.env.ADMIN_TELEGRAM_IDS;
+    else process.env.ADMIN_TELEGRAM_IDS = previousAdminIds;
+    if (previousTimezone === undefined) delete process.env.APP_TIMEZONE;
+    else process.env.APP_TIMEZONE = previousTimezone;
   }
 });
 
