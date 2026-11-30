@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")/.."
 
-if [[ ! -f .env ]]; then
+if [[ ! -f deploy/.env ]]; then
     echo "Создайте deploy/.env на основе deploy/.env.example." >&2
     exit 1
 fi
