@@ -34,6 +34,7 @@ export interface TodayAttendanceLesson extends LessonResponse {
 
 export interface TodayAttendance {
   date: string;
+  current_time: string;
   week_type: SchoolWeekType;
   lessons: TodayAttendanceLesson[];
 }
@@ -83,6 +84,7 @@ export class AttendanceService {
     }
 
     const date = localSchoolDate();
+    const currentTime = localSchoolTime();
     const [calendarRows] = await this.database.getPool().execute<RowDataPacket[]>(
       `SELECT swc.week_type
        FROM semester_week_calendar swc
@@ -118,7 +120,9 @@ export class AttendanceService {
       lessons,
     );
 
-    if (instances.length === 0) return { date, week_type: weekType, lessons: [] };
+    if (instances.length === 0) {
+      return { date, current_time: currentTime, week_type: weekType, lessons: [] };
+    }
     const placeholders = instances.map(() => '?').join(', ');
     const [attendanceRows] = await this.database.getPool().execute<AttendanceRow[]>(
       `SELECT id AS attendance_id, lesson_instance_id, student_mark,
@@ -134,6 +138,7 @@ export class AttendanceService {
 
     return {
       date,
+      current_time: currentTime,
       week_type: weekType,
       lessons: instances.map(({ instance_id, lesson }) => {
         const attendance = attendanceByInstance.get(instance_id);

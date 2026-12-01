@@ -52,6 +52,7 @@ type StudentProfile = {
 
 type TodayAttendance = {
   date: string
+  current_time: string
   week_type: 'TOP' | 'BOTTOM'
   lessons: Array<Lesson & {
     instance_id: string
@@ -103,6 +104,7 @@ const profile = ref<StudentProfile | null>(null)
 const groups = ref<ScheduleGroup[]>([])
 const selectedCourseName = ref('')
 const selectedGroupKey = ref('')
+const registrationStep = ref<1 | 2>(1)
 const selectedDay = ref(currentDayOfWeek())
 const fullName = ref('')
 const phone = ref('')
@@ -159,9 +161,45 @@ const lessons = computed(
       .sort((left, right) => left.starts_at.localeCompare(right.starts_at)) ?? [],
 )
 
+const todayLessons = computed(
+  () =>
+    [...(attendance.value?.lessons ?? [])].sort((left, right) =>
+      left.starts_at.localeCompare(right.starts_at),
+    ),
+)
+
+const nextTodayLesson = computed(
+  () =>
+    todayLessons.value.find(
+      (lesson) => lesson.ends_at > (attendance.value?.current_time ?? ''),
+    ) ?? null,
+)
+
 function currentDayOfWeek(): number {
   const day = new Date().getDay()
   return day === 0 ? 7 : day
+}
+
+function formatSchoolDate(date: string): string {
+  const [year, month, day] = date.split('-').map(Number)
+  return new Intl.DateTimeFormat('ru-RU', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    timeZone: 'UTC',
+  }).format(new Date(Date.UTC(year, month - 1, day, 12)))
+}
+
+function attendanceStatusLabel(mark: StudentMark): string {
+  switch (mark) {
+    case 'PRESENT': return 'Был(а)'
+    case 'LATE': return 'Опоздал(а)'
+    case 'ABSENT': return 'Отсутствовал(а)'
+  }
+}
+
+function reviewedStatusLabel(mark: 'EXCUSED' | 'UNEXCUSED'): string {
+  return mark === 'EXCUSED' ? 'Причина подтверждена' : 'Причина не подтверждена'
 }
 
 function groupKey(group: ScheduleGroup): string {
@@ -215,9 +253,19 @@ async function loadGroups(): Promise<void> {
 
 async function showRegistration(): Promise<void> {
   screen.value = 'register'
+  registrationStep.value = 1
   selectedCourseName.value = ''
   selectedGroupKey.value = ''
   await loadGroups()
+}
+
+function continueRegistration(): void {
+  if (!selectedCourseName.value || !selectedGroup.value) {
+    error.value = 'Сначала выберите курс и группу.'
+    return
+  }
+  error.value = ''
+  registrationStep.value = 2
 }
 
 async function showTeacherRegistration(): Promise<void> {
@@ -782,9 +830,21 @@ onBeforeUnmount(() => controller.abort())
     <section v-else-if="screen === 'register'" class="entry-panel" aria-label="Регистрация студента">
       <button class="back-button" type="button" @click="backToWelcome">← Назад</button>
       <h2>Регистрация студента</h2>
-      <p class="entry-copy">Заполните данные и выберите свою учебную группу.</p>
+      <div class="registration-progress" aria-label="Шаг регистрации">
+        <span :class="{ active: registrationStep === 1, complete: registrationStep === 2 }">
+          1 <span>Курс и группа</span>
+        </span>
+        <i :class="{ complete: registrationStep === 2 }" aria-hidden="true" />
+        <span :class="{ active: registrationStep === 2 }">
+          2 <span>Ваши данные</span>
+        </span>
+      </div>
+      <p class="entry-copy">
+        {{ registrationStep === 1 ? 'Сначала выберите курс и учебную группу.' : 'Укажите контакты для профиля студента.' }}
+      </p>
 
-      <form class="registration-form" @submit.prevent="register">
+      <form class="registration-form" @submit.prevent="registrationStep === 1 ? continueRegistration() : register()">
+        <template v-if="registrationStep === 1">
         <label>
           Курс
           <select
@@ -826,6 +886,21 @@ onBeforeUnmount(() => controller.abort())
             </option>
           </select>
         </label>
+        <button
+          class="primary-button"
+          type="submit"
+          :disabled="loadingGroups || !selectedGroupKey"
+        >
+          Продолжить
+        </button>
+        <p v-if="error" class="form-error" role="alert">{{ error }}</p>
+        </template>
+        <template v-else>
+        <div class="selected-study-group">
+          <span>{{ selectedCourseName }}</span>
+          <strong>{{ selectedGroup?.group_name }}</strong>
+          <button class="text-button" type="button" @click="registrationStep = 1">Изменить</button>
+        </div>
         <label>
           ФИО
           <input
@@ -871,6 +946,7 @@ onBeforeUnmount(() => controller.abort())
         >
           {{ submitting ? 'Регистрируем…' : 'Создать профиль' }}
         </button>
+        </template>
       </form>
     </section>
 
@@ -956,22 +1032,25 @@ onBeforeUnmount(() => controller.abort())
     <section v-else-if="screen === 'admin'" class="entry-panel admin-panel" aria-label="Панель администратора">
       <h2>Администрирование</h2>
       <p class="entry-copy">Высший уровень доступа. Назначайте роли, активируйте преподавателей и настройте календарь.</p>
-      <button
-        v-if="profile?.role === 'STUDENT'"
-        class="secondary-button"
-        type="button"
-        @click="loadStudentSchedule"
-      >
-        Перейти в режим старосты
-      </button>
-      <button
-        v-else-if="profile?.role === 'ADMIN'"
-        class="secondary-button"
-        type="button"
-        @click="showRegistration"
-      >
-        Создать профиль студента
-      </button>
+      <div class="admin-mode-bar">
+        <span class="mode-badge">Режим администратора</span>
+        <button
+          v-if="profile?.role === 'STUDENT'"
+          class="mode-switch-button"
+          type="button"
+          @click="loadStudentSchedule"
+        >
+          К расписанию студента
+        </button>
+        <button
+          v-else-if="profile?.role === 'ADMIN'"
+          class="mode-switch-button"
+          type="button"
+          @click="showRegistration"
+        >
+          Создать профиль студента
+        </button>
+      </div>
 
       <section class="admin-section">
         <h3>Роли студентов</h3>
@@ -997,46 +1076,60 @@ onBeforeUnmount(() => controller.abort())
         <p v-if="adminStudents.length === 0" class="entry-copy">В группе пока нет зарегистрированных студентов.</p>
       </section>
 
-      <section class="admin-section">
-        <h3>Код преподавателя</h3>
-        <button class="secondary-button" type="button" @click="createTeacherCode">
-          Создать одноразовый код на 24 часа
-        </button>
-        <p v-if="teacherCode" class="activation-code">{{ teacherCode }}</p>
-      </section>
+      <details class="admin-section admin-disclosure">
+        <summary>
+          <span>Доступ преподавателям</span>
+          <span class="disclosure-hint">одноразовый код</span>
+        </summary>
+        <div class="disclosure-content">
+          <p class="entry-copy">Код действует 24 часа и используется один раз.</p>
+          <button class="secondary-button" type="button" @click="createTeacherCode">
+            Создать код активации
+          </button>
+          <p v-if="teacherCode" class="activation-code">{{ teacherCode }}</p>
+        </div>
+      </details>
 
-      <section class="admin-section">
-        <h3>Календарь семестра</h3>
-        <p class="entry-copy">Укажите начало семестра и дату понедельника первой недели. Исключения можно исправить ниже.</p>
-        <form class="registration-form" @submit.prevent="saveSemesterCalendar">
-          <label>Название семестра<input v-model.trim="semesterName" required maxlength="50" /></label>
-          <label>Начало семестра<input v-model="semesterStartsOn" type="date" required /></label>
-          <label>Конец семестра<input v-model="semesterEndsOn" type="date" required /></label>
-          <label>Понедельник первой недели<input v-model="weekAnchorDate" type="date" required /></label>
-          <label>
-            Тип первой недели
-            <select v-model="firstWeekType">
-              <option value="TOP">Верхняя</option>
-              <option value="BOTTOM">Нижняя</option>
-            </select>
-          </label>
-          <button class="primary-button" type="submit">Сохранить календарь</button>
-        </form>
-        <form class="registration-form calendar-override" @submit.prevent="saveCalendarOverride">
-          <label>Изменить тип недели для даты<input v-model="overrideDate" type="date" required /></label>
-          <label>
-            Тип недели
-            <select v-model="overrideWeekType">
-              <option value="TOP">Верхняя</option>
-              <option value="BOTTOM">Нижняя</option>
-            </select>
-          </label>
-          <button class="small-button" type="submit">Изменить дату</button>
-        </form>
-      </section>
+      <details class="admin-section admin-disclosure" open>
+        <summary>
+          <span>Календарь семестра</span>
+          <span class="disclosure-hint">нужен для посещаемости</span>
+        </summary>
+        <div class="disclosure-content">
+          <p class="entry-copy">Укажите даты семестра и понедельник первой недели. Исключения можно настроить отдельно.</p>
+          <form class="registration-form" @submit.prevent="saveSemesterCalendar">
+            <label>Название семестра<input v-model.trim="semesterName" required maxlength="50" /></label>
+            <label>Начало семестра<input v-model="semesterStartsOn" type="date" required /></label>
+            <label>Конец семестра<input v-model="semesterEndsOn" type="date" required /></label>
+            <label>Понедельник первой недели<input v-model="weekAnchorDate" type="date" required /></label>
+            <label>
+              Тип первой недели
+              <select v-model="firstWeekType">
+                <option value="TOP">Верхняя</option>
+                <option value="BOTTOM">Нижняя</option>
+              </select>
+            </label>
+            <button class="primary-button" type="submit">Сохранить календарь</button>
+          </form>
+          <form class="registration-form calendar-override" @submit.prevent="saveCalendarOverride">
+            <label>Изменить тип недели для даты<input v-model="overrideDate" type="date" required /></label>
+            <label>
+              Тип недели
+              <select v-model="overrideWeekType">
+                <option value="TOP">Верхняя</option>
+                <option value="BOTTOM">Нижняя</option>
+              </select>
+            </label>
+            <button class="small-button" type="submit">Изменить дату</button>
+          </form>
+        </div>
+      </details>
 
-      <section class="admin-section" v-if="reviewQueue.length">
-        <h3>Отсутствия на проверку</h3>
+      <details v-if="reviewQueue.length" class="admin-section admin-disclosure" open>
+        <summary>
+          <span>Отсутствия на проверку</span>
+          <span class="disclosure-count">{{ reviewQueue.length }}</span>
+        </summary>
         <article v-for="item in reviewQueue" :key="item.attendance_id" class="admin-list-item">
           <span>{{ item.lesson_date }} · {{ item.group_name }} · {{ item.full_name }} · {{ item.subject }}</span>
           <div class="admin-actions">
@@ -1044,7 +1137,7 @@ onBeforeUnmount(() => controller.abort())
             <button class="small-button" type="button" @click="reviewAttendance(item, 'UNEXCUSED')">Неуважительная</button>
           </div>
         </article>
-      </section>
+      </details>
       <p v-if="adminMessage" class="entry-copy" role="status">{{ adminMessage }}</p>
       <p v-if="error" class="form-error" role="alert">{{ error }}</p>
       <button class="text-button" type="button" :disabled="submitting" @click="logout">Выйти из аккаунта</button>
@@ -1052,15 +1145,124 @@ onBeforeUnmount(() => controller.abort())
 
     <section v-else class="schedule-panel" aria-label="Расписание группы">
       <template v-if="schedule">
+      <div v-if="profile" class="profile-mode-bar">
+        <div>
+          <span class="mode-badge">
+            {{ profile.role === 'STUDENT' ? 'Студенческий режим' : 'Расписание преподавателя' }}
+          </span>
+          <span class="mode-user">{{ profile.full_name }}</span>
+        </div>
+        <button
+          v-if="profile.is_admin"
+          class="mode-switch-button"
+          type="button"
+          @click="loadAdminHome"
+        >
+          Администрирование
+        </button>
+      </div>
       <div class="group-heading">
         <div>
           <p class="eyebrow muted">{{ schedule?.course_name }}</p>
           <h2>{{ schedule?.group_name }}</h2>
-          <p v-if="profile" class="profile-caption">{{ profile.full_name }}</p>
         </div>
         <span class="calendar-icon" aria-hidden="true">▦</span>
       </div>
 
+      <section v-if="profile?.role === 'STUDENT'" class="today-section" aria-labelledby="today-heading">
+        <div class="today-heading">
+          <div>
+            <p class="eyebrow muted">ВАШ ДЕНЬ</p>
+            <h3 id="today-heading">Сегодня</h3>
+          </div>
+          <span v-if="attendance" class="week-tag">
+            {{ attendance.week_type === 'TOP' ? 'Верхняя неделя' : 'Нижняя неделя' }}
+          </span>
+        </div>
+        <p v-if="attendance" class="today-date">{{ formatSchoolDate(attendance.date) }}</p>
+        <p v-if="attendanceError" class="form-error" role="alert">{{ attendanceError }}</p>
+        <p v-if="!attendance && !attendanceError" class="today-loading">Загружаем занятия на сегодня…</p>
+        <div v-if="attendance && nextTodayLesson" class="next-lesson-card">
+          <div class="next-lesson-time">
+            <strong>{{ nextTodayLesson.starts_at.slice(0, 5) }}</strong>
+            <span>до {{ nextTodayLesson.ends_at.slice(0, 5) }}</span>
+          </div>
+          <div>
+            <span class="next-lesson-label">
+              {{
+                nextTodayLesson.starts_at <= attendance.current_time
+                  ? 'Сейчас идёт'
+                  : 'Следующая пара'
+              }}
+            </span>
+            <strong class="next-lesson-subject">{{ nextTodayLesson.subject }}</strong>
+            <span v-if="nextTodayLesson.room" class="next-lesson-room">{{ nextTodayLesson.room }}</span>
+          </div>
+        </div>
+        <p v-else-if="attendance && attendance.lessons.length === 0" class="today-empty">
+          На сегодня занятий по расписанию нет.
+        </p>
+        <p v-else-if="attendance" class="today-empty">На сегодня все пары завершены.</p>
+
+        <div v-if="attendance && todayLessons.length" class="today-attendance-list">
+          <p class="today-actions-label">Отметки посещаемости</p>
+          <article
+            v-for="lesson in todayLessons"
+            :key="lesson.instance_id"
+            class="attendance-card"
+          >
+            <div class="attendance-card-heading">
+              <div>
+                <strong>{{ lesson.starts_at.slice(0, 5) }} · {{ lesson.subject }}</strong>
+                <p v-if="lesson.instructor_name">{{ lesson.instructor_name }}</p>
+              </div>
+              <span
+                v-if="lesson.student_mark"
+                class="attendance-status"
+                :class="`status-${lesson.student_mark.toLowerCase()}`"
+              >
+                {{ attendanceStatusLabel(lesson.student_mark) }}
+              </span>
+            </div>
+            <p v-if="lesson.reviewed_mark" class="reviewed-status">
+              {{ reviewedStatusLabel(lesson.reviewed_mark) }}
+            </p>
+            <template v-else>
+              <label class="absence-reason-label">
+                Причина отсутствия (если отсутствуете)
+                <select v-model="absenceReasons[lesson.instance_id]">
+                  <option value="" disabled>Выберите причину</option>
+                  <option value="ILLNESS">Болезнь</option>
+                  <option value="OTHER">Другая причина</option>
+                </select>
+              </label>
+              <div class="admin-actions attendance-actions">
+                <button type="button" class="small-button" @click="markAttendance(lesson, 'PRESENT')">Был(а)</button>
+                <button type="button" class="small-button" @click="markAttendance(lesson, 'LATE')">Опоздал(а)</button>
+                <button type="button" class="small-button" @click="markAttendance(lesson, 'ABSENT')">Отсутствовал(а)</button>
+              </div>
+            </template>
+          </article>
+        </div>
+
+        <details v-if="reviewQueue.length" class="review-queue-disclosure">
+          <summary>Отметки группы на проверку <span>{{ reviewQueue.length }}</span></summary>
+          <article v-for="item in reviewQueue" :key="item.attendance_id" class="admin-list-item">
+            <span>{{ item.full_name }} · {{ item.subject }} · {{ item.absence_reason === 'ILLNESS' ? 'болезнь' : 'другая причина' }}</span>
+            <div class="admin-actions">
+              <button class="small-button" type="button" @click="reviewAttendance(item, 'EXCUSED')">Уважительная</button>
+              <button class="small-button" type="button" @click="reviewAttendance(item, 'UNEXCUSED')">Неуважительная</button>
+            </div>
+          </article>
+        </details>
+      </section>
+
+      <div class="weekly-schedule-heading">
+        <div>
+          <p class="eyebrow muted">ПЛАН НА НЕДЕЛЮ</p>
+          <h3>Расписание</h3>
+        </div>
+      </div>
       <nav class="day-picker" aria-label="Выбрать день недели">
         <button
           v-for="(name, day) in schedule?.weekdays"
@@ -1111,51 +1313,6 @@ onBeforeUnmount(() => controller.abort())
           <p>В этот день пар нет.<br />Можно выдохнуть.</p>
         </div>
       </div>
-      <section v-if="profile?.role === 'STUDENT'" class="admin-section attendance-section">
-        <h3>Посещаемость на сегодня</h3>
-        <p v-if="attendance">
-          {{ attendance.date }} · {{ attendance.week_type === 'TOP' ? 'верхняя' : 'нижняя' }} неделя
-        </p>
-        <p v-if="attendanceError" class="form-error" role="alert">{{ attendanceError }}</p>
-        <p v-if="attendance && attendance.lessons.length === 0" class="entry-copy">
-          На сегодня занятий по календарю нет.
-        </p>
-        <article
-          v-for="lesson in attendance?.lessons"
-          :key="lesson.instance_id"
-          class="admin-list-item attendance-item"
-        >
-          <div>
-            <strong>{{ lesson.starts_at.slice(0, 5) }} · {{ lesson.subject }}</strong>
-            <p>{{ lesson.student_mark ? `Отметка: ${lesson.student_mark}` : 'Отметка не отправлена' }}
-              <span v-if="lesson.reviewed_mark"> · {{ lesson.reviewed_mark === 'EXCUSED' ? 'Уважительная' : 'Неуважительная' }}</span>
-            </p>
-          </div>
-          <label v-if="!lesson.reviewed_mark">
-            Если отсутствуете
-            <select v-model="absenceReasons[lesson.instance_id]">
-              <option value="" disabled>Укажите причину</option>
-              <option value="ILLNESS">Болезнь</option>
-              <option value="OTHER">Другая причина</option>
-            </select>
-          </label>
-          <div v-if="!lesson.reviewed_mark" class="admin-actions">
-            <button type="button" class="small-button" @click="markAttendance(lesson, 'PRESENT')">Был(а)</button>
-            <button type="button" class="small-button" @click="markAttendance(lesson, 'LATE')">Опоздал(а)</button>
-            <button type="button" class="small-button" @click="markAttendance(lesson, 'ABSENT')">Отсутствовал(а)</button>
-          </div>
-        </article>
-        <div v-if="reviewQueue.length" class="admin-section">
-          <h3>Отметки группы на проверку</h3>
-          <article v-for="item in reviewQueue" :key="item.attendance_id" class="admin-list-item">
-            <span>{{ item.full_name }} · {{ item.subject }} · {{ item.absence_reason === 'ILLNESS' ? 'болезнь' : 'другая причина' }}</span>
-            <div class="admin-actions">
-              <button class="small-button" type="button" @click="reviewAttendance(item, 'EXCUSED')">Уважительная</button>
-              <button class="small-button" type="button" @click="reviewAttendance(item, 'UNEXCUSED')">Неуважительная</button>
-            </div>
-          </article>
-        </div>
-      </section>
       <p v-if="error" class="form-error schedule-error" role="alert">{{ error }}</p>
       <div class="schedule-actions">
         <button v-if="profile" class="text-button" type="button" :disabled="submitting" @click="logout">
@@ -1163,14 +1320,6 @@ onBeforeUnmount(() => controller.abort())
         </button>
         <button v-else class="text-button" type="button" @click="showGuestGroups">
           Выбрать другую группу
-        </button>
-        <button
-          v-if="profile?.is_admin"
-          class="text-button"
-          type="button"
-          @click="loadAdminHome"
-        >
-          Администрирование
         </button>
         <button class="back-button" type="button" @click="backToWelcome">На главную</button>
       </div>
