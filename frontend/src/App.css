@@ -749,6 +749,152 @@ summary:focus-visible {
   letter-spacing: -0.7px;
 }
 
+.student-view-tabs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  margin: 0 16px 14px;
+  padding: 4px;
+  border-radius: 11px;
+  background: var(--subtle);
+}
+
+.student-view-tabs button {
+  min-height: 38px;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 750;
+}
+
+.student-view-tabs button.active {
+  background: var(--panel);
+  color: var(--green-dark);
+  box-shadow: 0 1px 3px rgb(32 48 41 / 9%);
+}
+
+.roster-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 16px 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--gold-soft);
+  color: var(--gold-dark);
+  font-size: 11px;
+}
+
+.group-roster {
+  display: grid;
+  gap: 9px;
+  margin: 0 16px 18px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--subtle);
+}
+
+.roster-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-bottom: 5px;
+}
+
+.roster-heading .eyebrow {
+  margin-bottom: 4px;
+}
+
+.roster-heading h3 {
+  margin: 0;
+  color: var(--ink);
+  font-size: 17px;
+}
+
+.roster-count {
+  display: grid;
+  min-width: 32px;
+  height: 32px;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--green-soft);
+  color: var(--green-dark);
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.roster-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+.roster-student {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+}
+
+.roster-avatar {
+  display: grid;
+  flex: 0 0 34px;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 11px;
+  background: var(--green-soft);
+  color: var(--green-dark);
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.roster-student-info {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.roster-student-info > strong {
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.roster-roles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.roster-role {
+  padding: 3px 6px;
+  border-radius: 999px;
+  background: var(--subtle);
+  color: var(--muted);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.roster-role-starosta,
+.roster-role-deputy {
+  background: var(--green-soft);
+  color: var(--green-dark);
+}
+
 .calendar-icon {
   display: grid;
   width: 40px;
@@ -819,8 +965,9 @@ summary:focus-visible {
 
 .lesson-card {
   display: grid;
-  grid-template-columns: 58px minmax(0, 1fr);
-  gap: 13px;
+  grid-template-columns: 68px minmax(0, 1fr);
+  align-items: stretch;
+  gap: 11px;
   padding: 15px 13px;
   border: 1px solid var(--line);
   border-radius: 13px;
@@ -832,33 +979,29 @@ summary:focus-visible {
 }
 
 .lesson-time {
-  position: relative;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding-top: 1px;
-  color: var(--ink);
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 68px;
+  padding: 8px 3px;
+  border-radius: 10px;
+  background: var(--green-soft);
+  color: var(--green-dark);
+  text-align: center;
 }
 
-.lesson-time strong {
-  font-size: 15px;
+.lesson-time time {
+  font-size: 13px;
   font-weight: 800;
-  letter-spacing: -0.3px;
+  letter-spacing: -0.2px;
 }
 
-.lesson-time span {
+.lesson-time-separator {
   color: var(--muted);
-  font-size: 11px;
-}
-
-.lesson-time i {
-  position: absolute;
-  top: 3px;
-  right: -7px;
-  bottom: 2px;
-  width: 2px;
-  border-radius: 4px;
-  background: var(--green);
+  font-size: 10px;
+  line-height: 1;
 }
 
 .lesson-details {

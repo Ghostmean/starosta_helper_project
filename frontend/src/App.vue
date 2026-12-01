@@ -82,6 +82,12 @@ type GroupStudent = {
   roles: GroupRole[]
 }
 
+type GroupRoster = {
+  course_name: string
+  group_name: string
+  students: GroupStudent[]
+}
+
 const weekLabels: Record<WeekPattern, string> = {
   EVERY: 'Каждую неделю',
   TOP: 'Верхняя неделя',
@@ -105,6 +111,7 @@ const groups = ref<ScheduleGroup[]>([])
 const selectedCourseName = ref('')
 const selectedGroupKey = ref('')
 const registrationStep = ref<1 | 2>(1)
+const studentScheduleView = ref<'schedule' | 'group'>('schedule')
 const selectedDay = ref(currentDayOfWeek())
 const fullName = ref('')
 const phone = ref('')
@@ -121,6 +128,10 @@ const error = ref('')
 const attendance = ref<TodayAttendance | null>(null)
 const attendanceError = ref('')
 const absenceReasons = ref<Record<string, AbsenceReason>>({})
+const groupRoster = ref<GroupRoster | null>(null)
+const rosterAccess = ref<'checking' | 'allowed' | 'denied' | 'error'>('checking')
+const rosterLoading = ref(false)
+const rosterError = ref('')
 const reviewQueue = ref<ReviewQueueItem[]>([])
 const adminGroups = ref<ScheduleGroup[]>([])
 const selectedAdminGroupKey = ref('')
@@ -200,6 +211,10 @@ function attendanceStatusLabel(mark: StudentMark): string {
 
 function reviewedStatusLabel(mark: 'EXCUSED' | 'UNEXCUSED'): string {
   return mark === 'EXCUSED' ? 'Причина подтверждена' : 'Причина не подтверждена'
+}
+
+function groupRoleLabel(role: GroupRole): string {
+  return role === 'STAROSTA' ? 'Староста' : 'Заместитель'
 }
 
 function groupKey(group: ScheduleGroup): string {
@@ -407,6 +422,7 @@ async function loadProfileHome(): Promise<void> {
 
 async function loadStudentSchedule(): Promise<void> {
   screen.value = 'schedule'
+  studentScheduleView.value = 'schedule'
   scheduleLoading.value = true
   error.value = ''
   try {
@@ -421,12 +437,50 @@ async function loadStudentSchedule(): Promise<void> {
     screen.value = 'schedule'
     void loadTodayAttendance()
     void loadReviewQueue()
+    void loadGroupRoster()
   } catch (reason: unknown) {
     if (reason instanceof DOMException && reason.name === 'AbortError') return
     error.value = reason instanceof Error ? reason.message : 'Не удалось загрузить расписание.'
   } finally {
     scheduleLoading.value = false
   }
+}
+
+async function loadGroupRoster(): Promise<void> {
+  if (profile.value?.role !== 'STUDENT') return
+  rosterLoading.value = true
+  rosterAccess.value = 'checking'
+  groupRoster.value = null
+  rosterError.value = ''
+  try {
+    const response = await fetch('/api/attendance/group-roster', {
+      credentials: 'same-origin',
+      signal: controller.signal,
+    })
+    if (response.status === 403) {
+      rosterAccess.value = 'denied'
+      groupRoster.value = null
+      studentScheduleView.value = 'schedule'
+      return
+    }
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось загрузить состав группы.'))
+    }
+    groupRoster.value = (await response.json()) as GroupRoster
+    rosterAccess.value = 'allowed'
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    rosterAccess.value = 'error'
+    rosterError.value = reason instanceof Error ? reason.message : 'Не удалось загрузить состав группы.'
+  } finally {
+    rosterLoading.value = false
+  }
+}
+
+async function showGroupRoster(): Promise<void> {
+  studentScheduleView.value = 'schedule'
+  await loadGroupRoster()
+  if (rosterAccess.value === 'allowed') studentScheduleView.value = 'group'
 }
 
 async function loadTeacherSchedule(): Promise<void> {
@@ -1169,6 +1223,76 @@ onBeforeUnmount(() => controller.abort())
         <span class="calendar-icon" aria-hidden="true">▦</span>
       </div>
 
+      <nav
+        v-if="profile?.role === 'STUDENT' && rosterAccess === 'allowed'"
+        class="student-view-tabs"
+        aria-label="Разделы студента"
+      >
+        <button
+          type="button"
+          :class="{ active: studentScheduleView === 'schedule' }"
+          :aria-pressed="studentScheduleView === 'schedule'"
+          @click="studentScheduleView = 'schedule'"
+        >
+          Расписание
+        </button>
+        <button
+          type="button"
+          :class="{ active: studentScheduleView === 'group' }"
+          :aria-pressed="studentScheduleView === 'group'"
+          @click="showGroupRoster"
+        >
+          Моя группа
+        </button>
+      </nav>
+      <div v-if="rosterAccess === 'error'" class="roster-error" role="alert">
+        <span>{{ rosterError }}</span>
+        <button type="button" class="text-button" :disabled="rosterLoading" @click="loadGroupRoster">
+          {{ rosterLoading ? 'Загружаем…' : 'Повторить' }}
+        </button>
+      </div>
+
+      <section
+        v-if="profile?.role === 'STUDENT' && studentScheduleView === 'group' && groupRoster"
+        class="group-roster"
+        aria-labelledby="roster-heading"
+      >
+        <div class="roster-heading">
+          <div>
+            <p class="eyebrow muted">СОСТАВ ГРУППЫ</p>
+            <h3 id="roster-heading">{{ groupRoster.group_name }}</h3>
+          </div>
+          <span class="roster-count">{{ groupRoster.students.length }}</span>
+        </div>
+        <p class="roster-note">Контактные данные участников здесь не отображаются.</p>
+        <article
+          v-for="student in groupRoster.students"
+          :key="student.student_id"
+          class="roster-student"
+        >
+          <span class="roster-avatar" aria-hidden="true">
+            {{ student.full_name.slice(0, 1).toLocaleUpperCase('ru-RU') }}
+          </span>
+          <div class="roster-student-info">
+            <strong>{{ student.full_name }}</strong>
+            <div class="roster-roles">
+              <span v-if="student.roles.length === 0" class="roster-role">Студент</span>
+              <span
+                v-for="role in student.roles"
+                :key="role"
+                :class="['roster-role', `roster-role-${role.toLowerCase()}`]"
+              >
+                {{ groupRoleLabel(role) }}
+              </span>
+            </div>
+          </div>
+        </article>
+        <p v-if="groupRoster.students.length === 0" class="today-empty">
+          В группе пока нет зарегистрированных студентов.
+        </p>
+      </section>
+
+      <template v-else>
       <section v-if="profile?.role === 'STUDENT'" class="today-section" aria-labelledby="today-heading">
         <div class="today-heading">
           <div>
@@ -1288,10 +1412,10 @@ onBeforeUnmount(() => controller.abort())
           :key="`${lesson.starts_at}-${index}`"
           class="lesson-card"
         >
-          <div class="lesson-time">
-            <strong>{{ lesson.starts_at.slice(0, 5) }}</strong>
-            <span>{{ lesson.ends_at.slice(0, 5) }}</span>
-            <i aria-hidden="true" />
+          <div class="lesson-time" :aria-label="`Время: ${lesson.starts_at.slice(0, 5)}–${lesson.ends_at.slice(0, 5)}`">
+            <time :datetime="lesson.starts_at">{{ lesson.starts_at.slice(0, 5) }}</time>
+            <span class="lesson-time-separator" aria-hidden="true">–</span>
+            <time :datetime="lesson.ends_at">{{ lesson.ends_at.slice(0, 5) }}</time>
           </div>
           <div class="lesson-details">
             <span :class="`week-tag week-${lesson.week_pattern.toLowerCase()}`">
@@ -1313,6 +1437,7 @@ onBeforeUnmount(() => controller.abort())
           <p>В этот день пар нет.<br />Можно выдохнуть.</p>
         </div>
       </div>
+      </template>
       <p v-if="error" class="form-error schedule-error" role="alert">{{ error }}</p>
       <div class="schedule-actions">
         <button v-if="profile" class="text-button" type="button" :disabled="submitting" @click="logout">

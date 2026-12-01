@@ -52,6 +52,18 @@ export interface ReviewQueueItem {
   absence_reason: AbsenceReason | null;
 }
 
+export interface GroupRosterStudent {
+  student_id: string;
+  full_name: string;
+  roles: Array<'STAROSTA' | 'DEPUTY'>;
+}
+
+export interface GroupRoster {
+  course_name: string;
+  group_name: string;
+  students: GroupRosterStudent[];
+}
+
 interface StudentIdentity extends RowDataPacket {
   student_id: string;
   group_id: string;
@@ -263,6 +275,79 @@ export class AttendanceService {
       student_mark: row.student_mark as StudentMark,
       absence_reason: row.absence_reason as AbsenceReason | null,
     }));
+  }
+
+  async getGroupRoster(appUserId: string): Promise<GroupRoster> {
+    const profile = await this.authService.getProfile(appUserId);
+    if (!isStudentProfile(profile)) {
+      throw new ForbiddenException('Состав группы доступен старосте и заместителю.');
+    }
+
+    const identity = await this.getStudentIdentity(appUserId, profile);
+    const currentDate = localSchoolDate();
+    const [roleRows] = await this.database.getPool().execute<RowDataPacket[]>(
+      `SELECT gr.id
+       FROM group_memberships gm
+       JOIN group_roles gr ON gr.membership_id = gm.id
+       WHERE gm.student_id = ?
+         AND gm.group_id = ?
+         AND gm.starts_on <= ?
+         AND (gm.ends_on IS NULL OR gm.ends_on >= ?)
+         AND gr.role IN ('STAROSTA', 'DEPUTY')
+         AND gr.starts_on <= ?
+         AND (gr.ends_on IS NULL OR gr.ends_on >= ?)
+       LIMIT 1`,
+      [
+        identity.student_id,
+        identity.group_id,
+        currentDate,
+        currentDate,
+        currentDate,
+        currentDate,
+      ],
+    );
+    if (!roleRows.length) {
+      throw new ForbiddenException('Состав группы доступен только старосте и заместителю.');
+    }
+
+    const [rows] = await this.database.getPool().execute<RowDataPacket[]>(
+      `SELECT s.id AS student_id, s.full_name,
+              GROUP_CONCAT(DISTINCT gr.role ORDER BY gr.role SEPARATOR ',') AS roles
+       FROM group_memberships gm
+       JOIN students s ON s.id = gm.student_id
+       LEFT JOIN group_roles gr
+         ON gr.membership_id = gm.id
+        AND gr.starts_on <= ?
+        AND (gr.ends_on IS NULL OR gr.ends_on >= ?)
+       WHERE gm.group_id = ?
+         AND gm.starts_on <= ?
+         AND (gm.ends_on IS NULL OR gm.ends_on >= ?)
+       GROUP BY s.id, s.full_name
+       ORDER BY s.full_name`,
+      [
+        currentDate,
+        currentDate,
+        identity.group_id,
+        currentDate,
+        currentDate,
+      ],
+    );
+
+    return {
+      course_name: profile.course_name,
+      group_name: profile.group_name,
+      students: rows.map((row) => {
+        const roles = typeof row.roles === 'string' ? row.roles.split(',') : [];
+        return {
+          student_id: String(row.student_id),
+          full_name: String(row.full_name),
+          roles: roles.filter(
+            (role): role is 'STAROSTA' | 'DEPUTY' =>
+              role === 'STAROSTA' || role === 'DEPUTY',
+          ),
+        };
+      }),
+    };
   }
 
   async review(

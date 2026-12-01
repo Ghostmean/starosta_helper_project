@@ -88,6 +88,11 @@ export class AttendanceController {
     return this.attendanceService.getReviewQueue(currentAppUserId(request));
   }
 
+  @Get('group-roster')
+  getGroupRoster(@Req() request: Request) {
+    return this.attendanceService.getGroupRoster(currentAppUserId(request));
+  }
+
   @Post(':attendanceId/review')
   async review(
     @Req() request: Request,
