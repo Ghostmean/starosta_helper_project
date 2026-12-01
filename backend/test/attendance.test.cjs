@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const { AttendanceService } = require('../dist/attendance.service.js');
+const { isoWeekday, localSchoolDate } = require('../dist/school-calendar.js');
 
 function createAttendanceService({ isRepresentative }) {
   const queriedRoster = { value: false };
@@ -46,7 +47,11 @@ test('only an active group representative can read their own group roster', asyn
   try {
     await assert.rejects(
       service.getGroupRoster('42'),
-      /Состав группы доступен только старосте и заместителю/,
+      /Функция доступна только старосте и заместителю/,
+    );
+    await assert.rejects(
+      service.getAttendanceRegister('42'),
+      /Функция доступна только старосте и заместителю/,
     );
     assert.equal(queriedRoster.value, false);
   } finally {
@@ -54,6 +59,179 @@ test('only an active group representative can read their own group roster', asyn
     else process.env.APP_TIMEZONE = previousTimezone;
   }
 });
+
+function createRegisterService({ isRepresentative = true, semesterStart, saveResult } = {}) {
+  const date = localSchoolDate();
+  const weekday = isoWeekday(date);
+  const saves = [];
+  const pool = {
+    async execute(query, parameters) {
+      if (query.includes('SELECT s.id AS student_id, sg.id AS group_id')) {
+        return [[{ student_id: '17', group_id: '3' }]];
+      }
+      if (query.includes('SELECT gr.id')) {
+        return [isRepresentative ? [{ id: '9' }] : []];
+      }
+      if (query.includes('DATE_FORMAT(sem.starts_on')) {
+        return [[{
+          semester_start: semesterStart ?? '2020-01-01',
+          semester_end: '2099-12-31',
+          week_type: 'TOP',
+        }]];
+      }
+      if (query.includes("WHERE status = 'SCHEDULED'")) {
+        return [[{ id: '801' }]];
+      }
+      if (query.includes('GROUP_CONCAT(DISTINCT gr.role')) {
+        return [[
+          { student_id: '17', full_name: 'Алексей Иванов', roles: 'STAROSTA' },
+          { student_id: '19', full_name: 'Борис Петров', roles: null },
+          { student_id: '18', full_name: 'Василий Волков', roles: null },
+        ]];
+      }
+      if (query.includes('SELECT lesson_instance_id, student_id')) {
+        return [[
+          {
+            lesson_instance_id: '801',
+            student_id: '17',
+            student_mark: 'PRESENT',
+            marked_by_user_id: null,
+          },
+          {
+            lesson_instance_id: '801',
+            student_id: '18',
+            student_mark: 'LATE',
+            marked_by_user_id: '42',
+          },
+        ]];
+      }
+      if (query.includes('INSERT INTO attendance')) {
+        saves.push({ query, parameters });
+        return [{ affectedRows: saveResult ?? 1 }];
+      }
+      throw new Error(`Unexpected query: ${query}`);
+    },
+    async getConnection() {
+      return {
+        async beginTransaction() {},
+        async execute(query) {
+          if (query.includes('INSERT INTO lesson_instances')) {
+            return [{ insertId: '801' }];
+          }
+          if (query.includes('INSERT IGNORE INTO lesson_instance_groups')) {
+            return [{ affectedRows: 1 }];
+          }
+          throw new Error(`Unexpected connection query: ${query}`);
+        },
+        async commit() {},
+        async rollback() {},
+        release() {},
+      };
+    },
+  };
+  const scheduleService = {
+    getSchedule() {
+      return {
+        lessons: [{
+          day_of_week: weekday,
+          starts_at: '00:00:00',
+          ends_at: '01:30:00',
+          week_pattern: 'EVERY',
+          subject: 'Математика',
+          instructor_name: null,
+          room: null,
+        }],
+      };
+    },
+  };
+  const authService = {
+    async getProfile() {
+      return {
+        role: 'STUDENT',
+        full_name: 'Иван Иванов',
+        course_name: '3 курс',
+        group_name: '02371-ДБ',
+      };
+    },
+  };
+  return {
+    date,
+    saves,
+    service: new AttendanceService({ getPool: () => pool }, authService, scheduleService),
+  };
+}
+
+test('attendance register returns the dated lesson and sorted group roster', async () => {
+  const previousTimezone = process.env.APP_TIMEZONE;
+  process.env.APP_TIMEZONE = 'Asia/Irkutsk';
+  const { date, service } = createRegisterService();
+
+  try {
+    const register = await service.getAttendanceRegister('42', date);
+    assert.equal(register.date, date);
+    assert.equal(register.lessons.length, 1);
+    assert.deepEqual(
+      register.lessons[0].students.map(({ full_name, student_mark }) => [full_name, student_mark]),
+      [
+        ['Алексей Иванов', 'PRESENT'],
+        ['Борис Петров', null],
+        ['Василий Волков', 'LATE'],
+      ],
+    );
+    assert.equal(register.lessons[0].students[0].marked_by_representative, false);
+    assert.equal(register.lessons[0].students[2].marked_by_representative, true);
+  } finally {
+    if (previousTimezone === undefined) delete process.env.APP_TIMEZONE;
+    else process.env.APP_TIMEZONE = previousTimezone;
+  }
+});
+
+test('attendance register rejects dates before the current semester and in the future', async () => {
+  const previousTimezone = process.env.APP_TIMEZONE;
+  process.env.APP_TIMEZONE = 'Asia/Irkutsk';
+  const date = localSchoolDate();
+  const { service } = createRegisterService({ semesterStart: date });
+  const beforeSemester = dateAfter(date, -1);
+
+  try {
+    await assert.rejects(
+      service.getAttendanceRegister('42', beforeSemester),
+      /Выберите дату текущего семестра/,
+    );
+    await assert.rejects(
+      service.getAttendanceRegister('42', '2999-01-01'),
+      /будущую дату/,
+    );
+  } finally {
+    if (previousTimezone === undefined) delete process.env.APP_TIMEZONE;
+    else process.env.APP_TIMEZONE = previousTimezone;
+  }
+});
+
+test('representative can save and later replace a group attendance mark', async () => {
+  const previousTimezone = process.env.APP_TIMEZONE;
+  process.env.APP_TIMEZONE = 'Asia/Irkutsk';
+  const { date, saves, service } = createRegisterService();
+
+  try {
+    await service.markGroupAttendance('42', '801', '18', date, 'ABSENT');
+    assert.equal(saves.length, 1);
+    assert.match(saves[0].query, /ON DUPLICATE KEY UPDATE/);
+    assert.match(saves[0].query, /marked_by_user_id = VALUES\(marked_by_user_id\)/);
+    assert.equal(saves[0].parameters[0], '18');
+    assert.equal(saves[0].parameters[1], 'ABSENT');
+    assert.equal(saves[0].parameters[2], '42');
+  } finally {
+    if (previousTimezone === undefined) delete process.env.APP_TIMEZONE;
+    else process.env.APP_TIMEZONE = previousTimezone;
+  }
+});
+
+function dateAfter(date, days) {
+  const result = new Date(`${date}T00:00:00.000Z`);
+  result.setUTCDate(result.getUTCDate() + days);
+  return result.toISOString().slice(0, 10);
+}
 
 test('returns only names and roles for the representative active group', async () => {
   const previousTimezone = process.env.APP_TIMEZONE;

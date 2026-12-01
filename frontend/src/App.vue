@@ -21,6 +21,22 @@ type Lesson = {
   group_name?: string
 }
 
+type AttendanceRegister = {
+  date: string
+  current_date: string
+  semester_start: string
+  week_type: 'TOP' | 'BOTTOM'
+  course_name: string
+  group_name: string
+  lessons: Array<Lesson & {
+    instance_id: string
+    students: Array<GroupStudent & {
+      student_mark: StudentMark | null
+      marked_by_representative: boolean
+    }>
+  }>
+}
+
 type ScheduleGroup = {
   course_name: string
   group_name: string
@@ -60,6 +76,7 @@ type TodayAttendance = {
     student_mark: StudentMark | null
     absence_reason: AbsenceReason | null
     reviewed_mark: 'EXCUSED' | 'UNEXCUSED' | null
+    marked_by_representative: boolean
   }>
 }
 
@@ -111,7 +128,7 @@ const groups = ref<ScheduleGroup[]>([])
 const selectedCourseName = ref('')
 const selectedGroupKey = ref('')
 const registrationStep = ref<1 | 2>(1)
-const studentScheduleView = ref<'schedule' | 'group'>('schedule')
+const studentScheduleView = ref<'schedule' | 'group' | 'attendance'>('schedule')
 const selectedDay = ref(currentDayOfWeek())
 const fullName = ref('')
 const phone = ref('')
@@ -132,6 +149,12 @@ const groupRoster = ref<GroupRoster | null>(null)
 const rosterAccess = ref<'checking' | 'allowed' | 'denied' | 'error'>('checking')
 const rosterLoading = ref(false)
 const rosterError = ref('')
+const attendanceRegister = ref<AttendanceRegister | null>(null)
+const attendanceRegisterDate = ref('')
+const attendanceRegisterLoading = ref(false)
+const attendanceRegisterError = ref('')
+const selectedRegisterLessonId = ref('')
+const markingGroupStudent = ref('')
 const reviewQueue = ref<ReviewQueueItem[]>([])
 const adminGroups = ref<ScheduleGroup[]>([])
 const selectedAdminGroupKey = ref('')
@@ -150,6 +173,22 @@ const controller = new AbortController()
 const selectedGroup = computed(
   () => groups.value.find((group) => groupKey(group) === selectedGroupKey.value) ?? null,
 )
+
+const selectedRegisterLesson = computed(
+  () =>
+    attendanceRegister.value?.lessons.find(
+      (lesson) => lesson.instance_id === selectedRegisterLessonId.value,
+    ) ?? null,
+)
+
+const studentMenuChoice = computed({
+  get: () => studentScheduleView.value,
+  set: (view: 'schedule' | 'group' | 'attendance') => {
+    if (view === 'group') void showGroupRoster()
+    else if (view === 'attendance') void showAttendanceRegister()
+    else studentScheduleView.value = 'schedule'
+  },
+})
 
 const courses = computed(() =>
   [...new Set(groups.value.map((group) => group.course_name))].sort((a, b) =>
@@ -481,6 +520,81 @@ async function showGroupRoster(): Promise<void> {
   studentScheduleView.value = 'schedule'
   await loadGroupRoster()
   if (rosterAccess.value === 'allowed') studentScheduleView.value = 'group'
+}
+
+async function loadAttendanceRegister(preserveCurrent = false): Promise<void> {
+  if (profile.value?.role !== 'STUDENT') return
+  attendanceRegisterLoading.value = true
+  attendanceRegisterError.value = ''
+  if (!preserveCurrent) attendanceRegister.value = null
+  try {
+    const query = attendanceRegisterDate.value
+      ? `?${new URLSearchParams({ date: attendanceRegisterDate.value })}`
+      : ''
+    const response = await fetch(`/api/attendance/register${query}`, {
+      credentials: 'same-origin',
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось загрузить журнал посещаемости.'))
+    }
+    const result = (await response.json()) as AttendanceRegister
+    attendanceRegister.value = result
+    attendanceRegisterDate.value = result.date
+    if (!result.lessons.some((lesson) => lesson.instance_id === selectedRegisterLessonId.value)) {
+      selectedRegisterLessonId.value = result.lessons[0]?.instance_id ?? ''
+    }
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    attendanceRegisterError.value = reason instanceof Error
+      ? reason.message
+      : 'Не удалось загрузить журнал посещаемости.'
+  } finally {
+    attendanceRegisterLoading.value = false
+  }
+}
+
+async function showAttendanceRegister(): Promise<void> {
+  studentScheduleView.value = 'attendance'
+  await loadAttendanceRegister()
+}
+
+async function markGroupStudent(
+  student: AttendanceRegister['lessons'][number]['students'][number],
+  studentMark: StudentMark,
+): Promise<void> {
+  const lesson = selectedRegisterLesson.value
+  const date = attendanceRegister.value?.date
+  if (!lesson || !date) return
+
+  const markingKey = `${lesson.instance_id}:${student.student_id}`
+  markingGroupStudent.value = markingKey
+  attendanceRegisterError.value = ''
+  try {
+    const response = await fetch('/api/attendance/register/mark', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        date,
+        instance_id: lesson.instance_id,
+        student_id: student.student_id,
+        student_mark: studentMark,
+      }),
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось сохранить отметку.'))
+    }
+    await loadAttendanceRegister(true)
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    attendanceRegisterError.value = reason instanceof Error
+      ? reason.message
+      : 'Не удалось сохранить отметку.'
+  } finally {
+    markingGroupStudent.value = ''
+  }
 }
 
 async function loadTeacherSchedule(): Promise<void> {
@@ -1223,28 +1337,17 @@ onBeforeUnmount(() => controller.abort())
         <span class="calendar-icon" aria-hidden="true">▦</span>
       </div>
 
-      <nav
+      <label
         v-if="profile?.role === 'STUDENT' && rosterAccess === 'allowed'"
-        class="student-view-tabs"
-        aria-label="Разделы студента"
+        class="student-view-menu"
       >
-        <button
-          type="button"
-          :class="{ active: studentScheduleView === 'schedule' }"
-          :aria-pressed="studentScheduleView === 'schedule'"
-          @click="studentScheduleView = 'schedule'"
-        >
-          Расписание
-        </button>
-        <button
-          type="button"
-          :class="{ active: studentScheduleView === 'group' }"
-          :aria-pressed="studentScheduleView === 'group'"
-          @click="showGroupRoster"
-        >
-          Моя группа
-        </button>
-      </nav>
+        <span>Раздел</span>
+        <select v-model="studentMenuChoice" aria-label="Выбрать раздел">
+          <option value="schedule">Расписание</option>
+          <option value="group">Моя группа</option>
+          <option value="attendance">Посещаемость</option>
+        </select>
+      </label>
       <div v-if="rosterAccess === 'error'" class="roster-error" role="alert">
         <span>{{ rosterError }}</span>
         <button type="button" class="text-button" :disabled="rosterLoading" @click="loadGroupRoster">
@@ -1290,6 +1393,110 @@ onBeforeUnmount(() => controller.abort())
         <p v-if="groupRoster.students.length === 0" class="today-empty">
           В группе пока нет зарегистрированных студентов.
         </p>
+      </section>
+
+      <section
+        v-else-if="profile?.role === 'STUDENT' && studentScheduleView === 'attendance'"
+        class="attendance-register"
+        aria-labelledby="attendance-register-heading"
+      >
+        <div class="register-heading">
+          <div>
+            <p class="eyebrow muted">ПЕРЕКЛИЧКА ГРУППЫ</p>
+            <h3 id="attendance-register-heading">Посещаемость</h3>
+          </div>
+          <span v-if="attendanceRegister" class="week-tag">
+            {{ attendanceRegister.week_type === 'TOP' ? 'Верхняя неделя' : 'Нижняя неделя' }}
+          </span>
+        </div>
+        <form class="register-date-form" @submit.prevent="loadAttendanceRegister()">
+          <label>
+            Дата занятия
+            <input
+              v-model="attendanceRegisterDate"
+              type="date"
+              :min="attendanceRegister?.semester_start"
+              :max="attendanceRegister?.current_date"
+              required
+            />
+          </label>
+          <button class="small-button" type="submit" :disabled="attendanceRegisterLoading">
+            {{ attendanceRegisterLoading ? 'Загружаем…' : 'Показать' }}
+          </button>
+        </form>
+        <p v-if="attendanceRegisterError" class="form-error" role="alert">
+          {{ attendanceRegisterError }}
+        </p>
+        <p v-if="!attendanceRegister && attendanceRegisterLoading" class="today-loading">
+          Загружаем журнал…
+        </p>
+        <template v-if="attendanceRegister">
+          <p class="today-date">
+            {{ formatSchoolDate(attendanceRegister.date) }} · {{ attendanceRegister.group_name }}
+          </p>
+          <p v-if="attendanceRegisterLoading" class="today-loading">Обновляем отметки…</p>
+          <p v-if="attendanceRegister.lessons.length === 0" class="today-empty">
+            На выбранную дату занятий по расписанию нет.
+          </p>
+          <template v-else>
+            <nav class="register-lesson-picker" aria-label="Выбрать пару">
+              <button
+                v-for="lesson in attendanceRegister.lessons"
+                :key="lesson.instance_id"
+                type="button"
+                :class="{ selected: selectedRegisterLessonId === lesson.instance_id }"
+                :aria-pressed="selectedRegisterLessonId === lesson.instance_id"
+                @click="selectedRegisterLessonId = lesson.instance_id"
+              >
+                {{ lesson.starts_at.slice(0, 5) }} · {{ lesson.subject }}
+              </button>
+            </nav>
+            <div v-if="selectedRegisterLesson" class="register-lesson-heading">
+              <strong>{{ selectedRegisterLesson.subject }}</strong>
+              <span>
+                {{ selectedRegisterLesson.starts_at.slice(0, 5) }}–{{ selectedRegisterLesson.ends_at.slice(0, 5) }}
+                <template v-if="selectedRegisterLesson.room"> · {{ selectedRegisterLesson.room }}</template>
+              </span>
+            </div>
+            <p v-if="selectedRegisterLesson?.students.length === 0" class="today-empty">
+              На эту дату в группе нет зарегистрированных студентов.
+            </p>
+            <article
+              v-for="student in selectedRegisterLesson?.students ?? []"
+              :key="student.student_id"
+              class="register-student"
+            >
+              <div class="register-student-heading">
+                <span class="roster-avatar" aria-hidden="true">
+                  {{ student.full_name.slice(0, 1).toLocaleUpperCase('ru-RU') }}
+                </span>
+                <strong>{{ student.full_name }}</strong>
+                <span
+                  v-if="student.student_mark"
+                  class="attendance-status"
+                  :class="`status-${student.student_mark.toLowerCase()}`"
+                >
+                  {{ attendanceStatusLabel(student.student_mark) }}
+                </span>
+                <span v-else class="register-unmarked">Не отмечен(а)</span>
+              </div>
+              <div class="register-mark-actions">
+                <button
+                  v-for="mark in (['PRESENT', 'LATE', 'ABSENT'] as StudentMark[])"
+                  :key="mark"
+                  type="button"
+                  class="small-button"
+                  :class="{ 'register-mark-selected': student.student_mark === mark }"
+                  :aria-pressed="student.student_mark === mark"
+                  :disabled="Boolean(markingGroupStudent)"
+                  @click="markGroupStudent(student, mark)"
+                >
+                  {{ attendanceStatusLabel(mark) }}
+                </button>
+              </div>
+            </article>
+          </template>
+        </template>
       </section>
 
       <template v-else>
@@ -1350,6 +1557,9 @@ onBeforeUnmount(() => controller.abort())
             </div>
             <p v-if="lesson.reviewed_mark" class="reviewed-status">
               {{ reviewedStatusLabel(lesson.reviewed_mark) }}
+            </p>
+            <p v-else-if="lesson.marked_by_representative" class="reviewed-status">
+              Отметку внёс староста или заместитель.
             </p>
             <template v-else>
               <label class="absence-reason-label">

@@ -6,6 +6,7 @@ import {
   Inject,
   Param,
   Post,
+  Query,
   Req,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -26,6 +27,13 @@ interface MarkBody {
 
 interface ReviewBody {
   reviewed_mark?: unknown;
+}
+
+interface GroupAttendanceBody {
+  instance_id?: unknown;
+  student_id?: unknown;
+  date?: unknown;
+  student_mark?: unknown;
 }
 
 function currentAppUserId(request: Request): string {
@@ -91,6 +99,43 @@ export class AttendanceController {
   @Get('group-roster')
   getGroupRoster(@Req() request: Request) {
     return this.attendanceService.getGroupRoster(currentAppUserId(request));
+  }
+
+  @Get('register')
+  getAttendanceRegister(
+    @Req() request: Request,
+    @Query('date') date?: string,
+  ) {
+    return this.attendanceService.getAttendanceRegister(
+      currentAppUserId(request),
+      date,
+    );
+  }
+
+  @Post('register/mark')
+  async markGroupAttendance(
+    @Req() request: Request,
+    @Body() body: GroupAttendanceBody,
+  ) {
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+      throw new BadRequestException('Некорректная отметка посещаемости группы.');
+    }
+    if (
+      typeof body.instance_id !== 'string' ||
+      typeof body.student_id !== 'string' ||
+      typeof body.date !== 'string' ||
+      !isStudentMark(body.student_mark)
+    ) {
+      throw new BadRequestException('Укажите дату, занятие, студента и статус посещаемости.');
+    }
+    await this.attendanceService.markGroupAttendance(
+      currentAppUserId(request),
+      body.instance_id,
+      body.student_id,
+      body.date,
+      body.student_mark,
+    );
+    return { ok: true };
   }
 
   @Post(':attendanceId/review')

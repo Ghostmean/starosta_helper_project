@@ -217,6 +217,7 @@ CREATE TABLE attendance (
     student_id BIGINT NOT NULL,
     student_mark ENUM('PRESENT', 'LATE', 'ABSENT') NOT NULL,
     absence_reason ENUM('ILLNESS', 'OTHER'),
+    marked_by_user_id BIGINT,
     submitted_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     reviewed_mark ENUM('PRESENT', 'LATE', 'EXCUSED', 'UNEXCUSED'),
     reviewed_by_user_id BIGINT,
@@ -235,6 +236,8 @@ CREATE TABLE attendance (
         FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE RESTRICT,
     CONSTRAINT attendance_reviewed_by_fk
         FOREIGN KEY (reviewed_by_user_id) REFERENCES app_users(id) ON DELETE RESTRICT,
+    CONSTRAINT attendance_marked_by_fk
+        FOREIGN KEY (marked_by_user_id) REFERENCES app_users(id) ON DELETE RESTRICT,
     INDEX attendance_student_idx (student_id, submitted_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
