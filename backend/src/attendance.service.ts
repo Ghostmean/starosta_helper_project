@@ -246,27 +246,6 @@ export class AttendanceService {
          AND li.lesson_date = ?
          AND li.status = 'SCHEDULED'
          AND lig.group_id = ?
-         AND EXISTS (
-           SELECT 1
-           FROM group_memberships representative_membership
-           JOIN group_roles representative_role
-             ON representative_role.membership_id = representative_membership.id
-           JOIN students representative
-             ON representative.id = representative_membership.student_id
-           WHERE representative.app_user_id = ?
-             AND representative_membership.group_id = ?
-             AND representative_membership.starts_on <= ?
-             AND (
-               representative_membership.ends_on IS NULL
-               OR representative_membership.ends_on >= ?
-             )
-             AND representative_role.role IN ('STAROSTA', 'DEPUTY')
-             AND representative_role.starts_on <= ?
-             AND (
-               representative_role.ends_on IS NULL
-               OR representative_role.ends_on >= ?
-             )
-         )
        ON DUPLICATE KEY UPDATE
          student_mark = IF(
            reviewed_mark IS NULL AND marked_by_user_id IS NULL,
@@ -448,6 +427,27 @@ export class AttendanceService {
          AND li.lesson_date = ?
          AND li.status = 'SCHEDULED'
          AND lig.group_id = ?
+         AND EXISTS (
+           SELECT 1
+           FROM group_memberships representative_membership
+           JOIN group_roles representative_role
+             ON representative_role.membership_id = representative_membership.id
+           JOIN students representative
+             ON representative.id = representative_membership.student_id
+           WHERE representative.app_user_id = ?
+             AND representative_membership.group_id = ?
+             AND representative_membership.starts_on <= ?
+             AND (
+               representative_membership.ends_on IS NULL
+               OR representative_membership.ends_on >= ?
+             )
+             AND representative_role.role IN ('STAROSTA', 'DEPUTY')
+             AND representative_role.starts_on <= ?
+             AND (
+               representative_role.ends_on IS NULL
+               OR representative_role.ends_on >= ?
+             )
+         )
        ON DUPLICATE KEY UPDATE
          student_mark = VALUES(student_mark),
          absence_reason = NULL,

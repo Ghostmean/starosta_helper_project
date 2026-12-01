@@ -106,6 +106,11 @@ function createRegisterService({ isRepresentative = true, semesterStart, saveRes
         ]];
       }
       if (query.includes('INSERT INTO attendance')) {
+        assert.equal(
+          (query.match(/\?/g) ?? []).length,
+          parameters.length,
+          'attendance statement placeholders must match bound parameters',
+        );
         saves.push({ query, parameters });
         return [{ affectedRows: saveResult ?? 1 }];
       }
@@ -221,6 +226,7 @@ test('representative can save and later replace a group attendance mark', async 
     assert.equal(saves[0].parameters[0], '18');
     assert.equal(saves[0].parameters[1], 'ABSENT');
     assert.equal(saves[0].parameters[2], '42');
+    assert.match(saves[0].query, /representative_role\.role IN \('STAROSTA', 'DEPUTY'\)/);
   } finally {
     if (previousTimezone === undefined) delete process.env.APP_TIMEZONE;
     else process.env.APP_TIMEZONE = previousTimezone;
