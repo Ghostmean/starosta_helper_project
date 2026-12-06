@@ -157,7 +157,6 @@ const selectedCourseName = ref('')
 const selectedGroupKey = ref('')
 const registrationStep = ref<1 | 2>(1)
 const studentSection = ref<StudentSection>('schedule')
-const menuOpen = ref(false)
 const selectedDay = ref(currentDayOfWeek())
 const fullName = ref('')
 const phone = ref('')
@@ -696,7 +695,6 @@ async function saveProfile(): Promise<void> {
 }
 
 async function selectStudentSection(section: StudentSection): Promise<void> {
-  menuOpen.value = false
   if (section === 'group') {
     await showGroupRoster()
     return
@@ -1106,10 +1104,33 @@ function backToWelcome(): void {
   screen.value = 'welcome'
 }
 
+function applyTelegramTheme(): void {
+  const webApp = window.Telegram?.WebApp
+  const theme = webApp?.themeParams
+  if (!theme) return
+  const root = document.documentElement
+  const map: Record<string, string> = {
+    bg_color: '--page',
+    secondary_bg_color: '--panel',
+    text_color: '--ink',
+    hint_color: '--muted',
+    button_color: '--green-dark',
+    button_text_color: '--panel',
+    section_bg_color: '--subtle',
+  }
+  for (const [key, cssVar] of Object.entries(map)) {
+    const value = (theme as Record<string, string | undefined>)[key]
+    if (value) root.style.setProperty(cssVar, value)
+  }
+}
+
 onMounted(() => {
   const webApp = window.Telegram?.WebApp
   webApp?.ready()
   webApp?.expand()
+  applyTelegramTheme()
+  const anyWebApp = webApp as unknown as { onEvent?: (e: string, cb: () => void) => void }
+  anyWebApp?.onEvent?.('themeChanged', applyTelegramTheme)
   void restoreSession()
 })
 
@@ -1126,14 +1147,23 @@ onBeforeUnmount(() => controller.abort())
       </div>
       <span class="brand-name">Староста</span>
       <button
-        v-if="profile && screen === 'schedule'"
+        v-if="screen !== 'welcome' && screen !== 'schedule'"
         class="menu-trigger"
         type="button"
-        :aria-expanded="menuOpen"
-        aria-label="Открыть меню"
-        @click="menuOpen = true"
+        aria-label="Назад"
+        @click="backToWelcome()"
       >
-        <span aria-hidden="true">☰</span>
+        <span aria-hidden="true">←</span>
+      </button>
+      <button
+        v-else-if="screen === 'schedule' && profile"
+        class="menu-trigger"
+        type="button"
+        aria-label="Выйти из аккаунта"
+        :disabled="submitting"
+        @click="logout()"
+      >
+        <span aria-hidden="true">↪</span>
       </button>
     </header>
 
@@ -1987,109 +2017,31 @@ onBeforeUnmount(() => controller.abort())
       </div>
     </section>
 
-    <div
-      v-if="menuOpen && profile && screen === 'schedule'"
-      class="menu-overlay"
-      @click.self="menuOpen = false"
-    >
-      <section
-        class="menu-sheet"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="menu-sheet-heading"
-      >
-        <div class="menu-sheet-handle" aria-hidden="true" />
-        <div class="menu-sheet-heading">
-          <div>
-            <p class="eyebrow muted">{{ profile.full_name }}</p>
-            <h2 id="menu-sheet-heading">Меню</h2>
-          </div>
-          <button
-            class="menu-close"
-            type="button"
-            aria-label="Закрыть меню"
-            @click="menuOpen = false"
-          >
-            ×
-          </button>
-        </div>
-        <nav v-if="profile.role === 'STUDENT'" class="menu-items" aria-label="Разделы приложения">
-          <button
-            type="button"
-            :class="{ active: studentSection === 'schedule' }"
-            @click="selectStudentSection('schedule')"
-          >
-            <span class="menu-item-icon" aria-hidden="true">▦</span>
-            <span>Расписание</span>
-          </button>
-          <button
-            type="button"
-            :class="{ active: studentSection === 'profile' }"
-            @click="selectStudentSection('profile')"
-          >
-            <span class="menu-item-icon" aria-hidden="true">○</span>
-            <span>Профиль</span>
-          </button>
-          <button
-            type="button"
-            :class="{ active: studentSection === 'attendance' }"
-            @click="selectStudentSection('attendance')"
-          >
-            <span class="menu-item-icon" aria-hidden="true">◔</span>
-            <span>Посещаемость</span>
-          </button>
-          <template v-if="rosterAccess === 'allowed'">
-            <button
-              type="button"
-              :class="{ active: studentSection === 'group' }"
-              @click="selectStudentSection('group')"
-            >
-              <span class="menu-item-icon" aria-hidden="true">♧</span>
-              <span>Список группы</span>
-            </button>
-            <button
-              type="button"
-              :class="{ active: studentSection === 'register' }"
-              @click="selectStudentSection('register')"
-            >
-              <span class="menu-item-icon" aria-hidden="true">☑</span>
-              <span>Список посещаемости</span>
-            </button>
-            <button
-              type="button"
-              :class="{ active: studentSection === 'weekly-report' }"
-              @click="selectStudentSection('weekly-report')"
-            >
-              <span class="menu-item-icon" aria-hidden="true">▤</span>
-              <span>Недельный отчёт</span>
-            </button>
-          </template>
-        </nav>
-        <nav v-else class="menu-items" aria-label="Разделы преподавателя">
-          <button
-            type="button"
-            :class="{ active: studentSection === 'schedule' }"
-            @click="selectStudentSection('schedule')"
-          >
-            <span class="menu-item-icon" aria-hidden="true">▦</span>
-            <span>Моё расписание</span>
-          </button>
-        </nav>
-        <div class="menu-footer">
-          <button
-            v-if="profile.is_admin"
-            class="menu-secondary-action"
-            type="button"
-            @click="menuOpen = false; loadAdminHome()"
-          >
-            Администрирование
-          </button>
-          <button class="menu-logout" type="button" :disabled="submitting" @click="logout">
-            Выйти из аккаунта
-          </button>
-        </div>
-      </section>
-    </div>
-
-  </main>
+    <nav v-if="profile && screen !== 'welcome'" class="bottom-nav" aria-label="Основная навигация">
+      <button type="button" class="bottom-nav-item" :class="{ active: screen === 'schedule' && studentSection === 'schedule' }" :aria-current="screen === 'schedule' && studentSection === 'schedule' ? 'page' : undefined" @click="selectStudentSection('schedule')">
+        <span class="bottom-nav-icon" aria-hidden="true">▦</span>
+        <span>Расписание</span>
+      </button>
+      <button v-if="profile.role === 'STUDENT'" type="button" class="bottom-nav-item" :class="{ active: screen === 'schedule' && studentSection === 'attendance' }" @click="selectStudentSection('attendance')">
+        <span class="bottom-nav-icon" aria-hidden="true">◔</span>
+        <span>Посещаемость</span>
+      </button>
+      <button v-if="profile.role === 'STUDENT'" type="button" class="bottom-nav-item" :class="{ active: screen === 'schedule' && ['group','register','weekly-report'].includes(studentSection) }" @click="selectStudentSection('group')">
+        <span class="bottom-nav-icon" aria-hidden="true">♧</span>
+        <span>Группа</span>
+      </button>
+      <button v-if="profile.role === 'STUDENT'" type="button" class="bottom-nav-item" :class="{ active: screen === 'schedule' && studentSection === 'profile' }" @click="selectStudentSection('profile')">
+        <span class="bottom-nav-icon" aria-hidden="true">○</span>
+        <span>Профиль</span>
+      </button>
+      <button v-if="profile.role === 'TEACHER'" type="button" class="bottom-nav-item" :class="{ active: screen === 'schedule' && studentSection === 'schedule' }" @click="selectStudentSection('schedule')">
+        <span class="bottom-nav-icon" aria-hidden="true">▦</span>
+        <span>Расписание</span>
+      </button>
+      <button v-if="profile.is_admin" type="button" class="bottom-nav-item" :class="{ active: screen === 'admin' }" @click="loadAdminHome()">
+        <span class="bottom-nav-icon" aria-hidden="true">⚙</span>
+        <span>Админ</span>
+      </button>
+    </nav>
+</main>
 </template>

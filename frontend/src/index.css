@@ -8,19 +8,23 @@
   -moz-osx-font-smoothing: grayscale;
 
   --ink: #1d2924;
-  --muted: #85908a;
-  --line: #e8ece8;
+  --muted: #5f6e67;
+  --line: #dde4de;
   --page: #f7f8f5;
-  --panel: #fff;
+  --panel: #ffffff;
   --subtle: #fbfcfa;
   --green: #b8ed73;
-  --green-dark: #42682e;
+  --green-dark: #3f652c;
   --green-soft: #eff8e5;
-  --gold-dark: #8a681f;
+  --gold-dark: #7a5b16;
   --gold-soft: #fbf4df;
+  --danger: #a3332b;
+  --danger-soft: #fff6f5;
+  --focus: #2f6b45;
 
   color-scheme: light;
-  font-size: 14px;
+  font-size: 16px;
+  line-height: 1.4;
 }
 
 * {
@@ -32,14 +36,25 @@ body {
   min-height: 100vh;
   margin: 0;
   background: var(--page);
+  color: var(--ink);
+}
+
+button,
+input,
+select {
+  font: inherit;
 }
 
 button {
   -webkit-tap-highlight-color: transparent;
 }
 
-button:focus-visible {
-  outline: 2px solid var(--green-dark);
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+summary:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
 
