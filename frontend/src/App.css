@@ -45,22 +45,12 @@
   letter-spacing: -0.3px;
 }
 
-.beta-badge {
-  margin-left: auto;
-  padding: 5px 8px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  color: var(--muted);
-  font-size: 9px;
-  font-weight: 800;
-  letter-spacing: 1px;
-}
-
 .menu-trigger {
   display: grid;
   flex: 0 0 40px;
   width: 40px;
   height: 40px;
+  margin-left: auto;
   place-items: center;
   border: 1px solid var(--line);
   border-radius: 12px;
@@ -1634,23 +1624,6 @@ summary:focus-visible {
   font: inherit;
   font-size: 12px;
   font-weight: 750;
-}
-
-.app-footer {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 7px;
-  padding: 19px 0 0;
-  color: var(--muted);
-  font-size: 10px;
-}
-
-.footer-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--green-dark);
 }
 
 @keyframes spin {

@@ -1125,7 +1125,6 @@ onBeforeUnmount(() => controller.abort())
         <span />
       </div>
       <span class="brand-name">Староста</span>
-      <span class="beta-badge">ТЕСТ</span>
       <button
         v-if="profile && screen === 'schedule'"
         class="menu-trigger"
@@ -1138,7 +1137,7 @@ onBeforeUnmount(() => controller.abort())
       </button>
     </header>
 
-    <section v-if="screen !== 'schedule'" class="welcome">
+    <section v-if="screen !== 'schedule' && screen !== 'admin'" class="welcome">
       <p class="eyebrow">УЧЁБА ПОД КОНТРОЛЕМ</p>
       <h1>Учёба —<br />по плану.</h1>
       <p class="welcome-copy">Расписание, посещаемость и роли группы.</p>
@@ -1488,14 +1487,6 @@ onBeforeUnmount(() => controller.abort())
           </span>
           <span class="mode-user">{{ profile.full_name }}</span>
         </div>
-        <button
-          v-if="profile.is_admin"
-          class="mode-switch-button"
-          type="button"
-          @click="loadAdminHome"
-        >
-          Администрирование
-        </button>
       </div>
       <div class="group-heading">
         <div>
@@ -2086,7 +2077,7 @@ onBeforeUnmount(() => controller.abort())
         </nav>
         <div class="menu-footer">
           <button
-            v-if="profile.is_admin && profile.role === 'STUDENT'"
+            v-if="profile.is_admin"
             class="menu-secondary-action"
             type="button"
             @click="menuOpen = false; loadAdminHome()"
@@ -2100,9 +2091,5 @@ onBeforeUnmount(() => controller.abort())
       </section>
     </div>
 
-    <footer class="app-footer">
-      <span class="footer-dot" />
-      Версия для учебной группы
-    </footer>
   </main>
 </template>
