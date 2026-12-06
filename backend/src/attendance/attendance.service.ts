@@ -9,16 +9,17 @@ import {
 } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import { ResultSetHeader, RowDataPacket } from 'mysql2';
-import { isConfiguredAdmin } from './admin-access';
-import { AuthService, StudentProfile } from './auth.service';
-import { DatabaseService } from './database.service';
+import { isConfiguredAdmin } from '../common/admin-access';
 import {
+  addIsoDays,
   isoWeekday,
   localSchoolDate,
   localSchoolTime,
   SchoolWeekType,
-} from './school-calendar';
-import { LessonResponse, ScheduleService } from './schedule.service';
+} from '../common/school-calendar';
+import { AuthService, StudentProfile } from '../auth/auth.service';
+import { DatabaseService } from '../database/database.service';
+import { LessonResponse, ScheduleService } from '../schedule/schedule.service';
 
 export type StudentMark = 'PRESENT' | 'LATE' | 'ABSENT';
 export type AbsenceReason = 'ILLNESS' | 'OTHER';
@@ -85,9 +86,39 @@ export interface AttendanceRegister {
   lessons: ManagedAttendanceLesson[];
 }
 
+export interface StudentAttendanceSummary {
+  current_date: string;
+  semester_start: string;
+  total_lessons: number;
+  attended_lessons: number;
+  missed_lessons: number;
+  attendance_percentage: number;
+}
+
+export interface WeeklyAttendanceLesson extends LessonResponse {
+  date: string;
+  instance_id: string;
+  present_count: number;
+  late_count: number;
+  absent_count: number;
+  unmarked_count: number;
+  total_students: number;
+}
+
+export interface WeeklyAttendanceReport {
+  week_start: string;
+  week_end: string;
+  current_date: string;
+  semester_start: string;
+  course_name: string;
+  group_name: string;
+  lessons: WeeklyAttendanceLesson[];
+}
+
 interface StudentIdentity extends RowDataPacket {
   student_id: string;
   group_id: string;
+  membership_starts_on: string;
 }
 
 interface AttendanceRow extends RowDataPacket {
@@ -116,6 +147,59 @@ interface RegisterAttendanceRow extends RowDataPacket {
   student_id: string;
   student_mark: StudentMark;
   marked_by_user_id: string | null;
+}
+
+interface AnalyticsSemesterRow extends RowDataPacket {
+  id: string;
+  semester_start: string;
+  semester_end: string;
+}
+
+interface CalendarDayRow extends RowDataPacket {
+  calendar_date: string;
+  week_type: SchoolWeekType;
+}
+
+interface StudentAttendanceMarkRow extends RowDataPacket {
+  lesson_date: string;
+  starts_at: string;
+  ends_at: string;
+  subject: string;
+  instructor_name: string | null;
+  room: string | null;
+  student_mark: StudentMark;
+}
+
+interface MembershipPeriodRow extends RowDataPacket {
+  student_id: string;
+  starts_on: string;
+  ends_on: string | null;
+}
+
+interface WeeklyMarkRow extends RowDataPacket {
+  lesson_instance_id: string;
+  student_id: string;
+  student_mark: StudentMark;
+}
+
+function isValidDate(date: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+  const parsedDate = new Date(`${date}T00:00:00.000Z`);
+  return (
+    !Number.isNaN(parsedDate.getTime()) &&
+    parsedDate.toISOString().slice(0, 10) === date
+  );
+}
+
+function occurrenceKey(date: string, lesson: LessonResponse): string {
+  return [
+    date,
+    lesson.starts_at,
+    lesson.ends_at,
+    lesson.subject,
+    lesson.instructor_name ?? '',
+    lesson.room ?? '',
+  ].join('\u0000');
 }
 
 function isStudentProfile(profile: StudentProfile): boolean {
@@ -385,6 +469,252 @@ export class AttendanceService {
     return this.buildAttendanceRegister(profile, identity, date, currentDate);
   }
 
+  async getStudentAttendanceSummary(
+    appUserId: string,
+  ): Promise<StudentAttendanceSummary> {
+    const profile = await this.authService.getProfile(appUserId);
+    if (!isStudentProfile(profile)) {
+      throw new ForbiddenException('Сводка посещаемости доступна студентам.');
+    }
+
+    const identity = await this.getStudentIdentity(appUserId, profile);
+    const currentDate = localSchoolDate();
+    const semester = await this.getCurrentSemester(currentDate);
+    const attendanceStart = [
+      semester.semester_start,
+      identity.membership_starts_on,
+    ].sort().pop()!;
+    const calendarDays = await this.getCalendarDays(
+      semester.id,
+      attendanceStart,
+      currentDate,
+    );
+    const schedule = this.scheduleService.getSchedule(
+      profile.course_name,
+      profile.group_name,
+    );
+    const scheduledOccurrences = new Set<string>();
+    for (const day of calendarDays) {
+      const weekday = isoWeekday(day.calendar_date);
+      for (const lesson of schedule.lessons) {
+        if (
+          lesson.day_of_week === weekday &&
+          (lesson.week_pattern === 'EVERY' || lesson.week_pattern === day.week_type)
+        ) {
+          scheduledOccurrences.add(occurrenceKey(day.calendar_date, lesson));
+        }
+      }
+    }
+
+    let attendedOccurrences = new Set<string>();
+    if (scheduledOccurrences.size) {
+      const [rows] = await this.database.getPool().execute<StudentAttendanceMarkRow[]>(
+        `SELECT DATE_FORMAT(li.lesson_date, '%Y-%m-%d') AS lesson_date,
+                TIME_FORMAT(li.starts_at, '%H:%i:%s') AS starts_at,
+                TIME_FORMAT(li.ends_at, '%H:%i:%s') AS ends_at,
+                li.subject, li.instructor_name, li.room, a.student_mark
+         FROM attendance a
+         JOIN lesson_instances li ON li.id = a.lesson_instance_id
+         JOIN lesson_instance_groups lig ON lig.lesson_instance_id = li.id
+         WHERE a.student_id = ?
+           AND lig.group_id = ?
+           AND li.lesson_date BETWEEN ? AND ?
+           AND li.status = 'SCHEDULED'`,
+        [identity.student_id, identity.group_id, attendanceStart, currentDate],
+      );
+      attendedOccurrences = new Set(
+        rows
+          .filter((row) => row.student_mark === 'PRESENT' || row.student_mark === 'LATE')
+          .map((row) =>
+            occurrenceKey(String(row.lesson_date), {
+              day_of_week: 0,
+              starts_at: String(row.starts_at),
+              ends_at: String(row.ends_at),
+              week_pattern: 'EVERY',
+              subject: String(row.subject),
+              instructor_name: row.instructor_name,
+              room: row.room,
+            }),
+          )
+          .filter((key) => scheduledOccurrences.has(key)),
+      );
+    }
+
+    const totalLessons = scheduledOccurrences.size;
+    const attendedLessons = attendedOccurrences.size;
+    const missedLessons = totalLessons - attendedLessons;
+    return {
+      current_date: currentDate,
+      semester_start: semester.semester_start,
+      total_lessons: totalLessons,
+      attended_lessons: attendedLessons,
+      missed_lessons: missedLessons,
+      attendance_percentage: totalLessons
+        ? Math.round((attendedLessons / totalLessons) * 100)
+        : 0,
+    };
+  }
+
+  async getWeeklyAttendanceReport(
+    appUserId: string,
+    requestedDate?: string,
+  ): Promise<WeeklyAttendanceReport> {
+    const { profile, identity } = await this.getRepresentativeContext(appUserId);
+    const currentDate = localSchoolDate();
+    const date = requestedDate ?? currentDate;
+    if (!isValidDate(date)) {
+      throw new BadRequestException('Укажите корректную дату недели.');
+    }
+    if (date > currentDate) {
+      throw new BadRequestException('Недельный отчёт доступен по сегодняшний день.');
+    }
+
+    const semester = await this.getCurrentSemester(currentDate);
+    if (date < semester.semester_start) {
+      throw new BadRequestException('Выберите неделю текущего семестра.');
+    }
+    const weekStart = addIsoDays(date, 1 - isoWeekday(date));
+    const weekEnd = addIsoDays(weekStart, 6);
+    const reportStart = weekStart < semester.semester_start
+      ? semester.semester_start
+      : weekStart;
+    const reportEnd = weekEnd > currentDate ? currentDate : weekEnd;
+    const calendarDays = await this.getCalendarDays(
+      semester.id,
+      reportStart,
+      reportEnd,
+    );
+    const schedule = this.scheduleService.getSchedule(
+      profile.course_name,
+      profile.group_name,
+    );
+
+    const reportLessons: WeeklyAttendanceLesson[] = [];
+    for (const day of calendarDays) {
+      const weekday = isoWeekday(day.calendar_date);
+      const dayLessons = schedule.lessons.filter(
+        (lesson) =>
+          lesson.day_of_week === weekday &&
+          (lesson.week_pattern === 'EVERY' || lesson.week_pattern === day.week_type),
+      );
+      const createdInstances = await this.ensureLessonInstances(
+        day.calendar_date,
+        identity.group_id,
+        dayLessons,
+      );
+      if (!createdInstances.length) continue;
+
+      const placeholders = createdInstances.map(() => '?').join(', ');
+      const [scheduledRows] = await this.database.getPool().execute<RowDataPacket[]>(
+        `SELECT id
+         FROM lesson_instances
+         WHERE status = 'SCHEDULED'
+           AND id IN (${placeholders})`,
+        createdInstances.map(({ instance_id }) => instance_id),
+      );
+      const scheduledIds = new Set(scheduledRows.map((row) => String(row.id)));
+      reportLessons.push(
+        ...createdInstances
+          .filter(({ instance_id }) => scheduledIds.has(instance_id))
+          .map(({ instance_id, lesson }) => ({
+            ...lesson,
+            date: day.calendar_date,
+            instance_id,
+            present_count: 0,
+            late_count: 0,
+            absent_count: 0,
+            unmarked_count: 0,
+            total_students: 0,
+          })),
+      );
+    }
+
+    if (!reportLessons.length) {
+      return {
+        week_start: reportStart,
+        week_end: reportEnd,
+        current_date: currentDate,
+        semester_start: semester.semester_start,
+        course_name: profile.course_name,
+        group_name: profile.group_name,
+        lessons: [],
+      };
+    }
+
+    const [membershipRows] = await this.database.getPool().execute<MembershipPeriodRow[]>(
+      `SELECT student_id,
+              DATE_FORMAT(starts_on, '%Y-%m-%d') AS starts_on,
+              DATE_FORMAT(ends_on, '%Y-%m-%d') AS ends_on
+       FROM group_memberships
+       WHERE group_id = ?
+         AND starts_on <= ?
+         AND (ends_on IS NULL OR ends_on >= ?)`,
+      [identity.group_id, reportEnd, reportStart],
+    );
+
+    const lessonPlaceholders = reportLessons.map(() => '?').join(', ');
+    const [markRows] = await this.database.getPool().execute<WeeklyMarkRow[]>(
+      `SELECT a.lesson_instance_id, a.student_id, a.student_mark
+       FROM attendance a
+       JOIN lesson_instances li ON li.id = a.lesson_instance_id
+       JOIN lesson_instance_groups lig ON lig.lesson_instance_id = li.id
+       WHERE lig.group_id = ?
+         AND li.lesson_date BETWEEN ? AND ?
+         AND li.status = 'SCHEDULED'
+         AND li.id IN (${lessonPlaceholders})`,
+      [
+        identity.group_id,
+        reportStart,
+        reportEnd,
+        ...reportLessons.map(({ instance_id }) => instance_id),
+      ],
+    );
+    const marksByLesson = new Map<string, WeeklyMarkRow[]>();
+    for (const mark of markRows) {
+      const key = String(mark.lesson_instance_id);
+      const lessonMarks = marksByLesson.get(key) ?? [];
+      lessonMarks.push(mark);
+      marksByLesson.set(key, lessonMarks);
+    }
+
+    for (const lesson of reportLessons) {
+      const activeStudentIds = new Set(
+        membershipRows
+          .filter(
+            (membership) =>
+              membership.starts_on <= lesson.date &&
+              (membership.ends_on === null || membership.ends_on >= lesson.date),
+          )
+          .map((membership) => String(membership.student_id)),
+      );
+      lesson.total_students = activeStudentIds.size;
+      const markedStudentIds = new Set<string>();
+      for (const mark of marksByLesson.get(lesson.instance_id) ?? []) {
+        const studentId = String(mark.student_id);
+        if (!activeStudentIds.has(studentId) || markedStudentIds.has(studentId)) continue;
+        markedStudentIds.add(studentId);
+        if (mark.student_mark === 'PRESENT') lesson.present_count += 1;
+        else if (mark.student_mark === 'LATE') lesson.late_count += 1;
+        else lesson.absent_count += 1;
+      }
+      lesson.unmarked_count = lesson.total_students - markedStudentIds.size;
+    }
+
+    return {
+      week_start: reportStart,
+      week_end: reportEnd,
+      current_date: currentDate,
+      semester_start: semester.semester_start,
+      course_name: profile.course_name,
+      group_name: profile.group_name,
+      lessons: reportLessons.sort(
+        (left, right) =>
+          left.date.localeCompare(right.date) ||
+          left.starts_at.localeCompare(right.starts_at),
+      ),
+    };
+  }
+
   async markGroupAttendance(
     appUserId: string,
     instanceId: string,
@@ -548,7 +878,8 @@ export class AttendanceService {
   ): Promise<StudentIdentity> {
     const currentDate = localSchoolDate();
     const [rows] = await this.database.getPool().execute<StudentIdentity[]>(
-      `SELECT s.id AS student_id, sg.id AS group_id
+      `SELECT s.id AS student_id, sg.id AS group_id,
+              DATE_FORMAT(gm.starts_on, '%Y-%m-%d') AS membership_starts_on
        FROM students s
        JOIN group_memberships gm ON gm.student_id = s.id
        JOIN study_groups sg ON sg.id = gm.group_id
@@ -569,6 +900,53 @@ export class AttendanceService {
     );
     if (!rows[0]) throw new NotFoundException('Активная группа студента не найдена.');
     return rows[0];
+  }
+
+  private async getCurrentSemester(currentDate: string): Promise<AnalyticsSemesterRow> {
+    const [rows] = await this.database.getPool().execute<AnalyticsSemesterRow[]>(
+      `SELECT id,
+              DATE_FORMAT(starts_on, '%Y-%m-%d') AS semester_start,
+              DATE_FORMAT(ends_on, '%Y-%m-%d') AS semester_end
+       FROM semesters
+       WHERE starts_on <= ?
+         AND ends_on >= ?
+       ORDER BY starts_on DESC
+       LIMIT 1`,
+      [currentDate, currentDate],
+    );
+    if (!rows[0]) {
+      throw new ServiceUnavailableException(
+        'Текущий семестр не настроен. Обратитесь к администратору.',
+      );
+    }
+    return rows[0];
+  }
+
+  private async getCalendarDays(
+    semesterId: string,
+    startsOn: string,
+    endsOn: string,
+  ): Promise<CalendarDayRow[]> {
+    const [rows] = await this.database.getPool().execute<CalendarDayRow[]>(
+      `SELECT DATE_FORMAT(calendar_date, '%Y-%m-%d') AS calendar_date, week_type
+       FROM semester_week_calendar
+       WHERE semester_id = ?
+         AND calendar_date BETWEEN ? AND ?
+       ORDER BY calendar_date`,
+      [semesterId, startsOn, endsOn],
+    );
+    const expectedDays =
+      Math.floor(
+        (Date.parse(`${endsOn}T00:00:00.000Z`) -
+          Date.parse(`${startsOn}T00:00:00.000Z`)) /
+          86_400_000,
+      ) + 1;
+    if (rows.length !== expectedDays) {
+      throw new ServiceUnavailableException(
+        'Календарь учебных недель заполнен не полностью. Обратитесь к администратору.',
+      );
+    }
+    return rows;
   }
 
   private async getRepresentativeContext(

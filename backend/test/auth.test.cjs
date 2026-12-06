@@ -5,20 +5,24 @@ const {
   AuthService,
   parseRegistrationBody,
   parseTeacherRegistrationBody,
-} = require('../dist/auth.service.js');
-const { isConfiguredAdmin } = require('../dist/admin-access.js');
-const { DatabaseService } = require('../dist/database.service.js');
+} = require('../dist/auth/auth.service.js');
+const { isConfiguredAdmin } = require('../dist/common/admin-access.js');
+const { DatabaseService } = require('../dist/database/database.service.js');
+const {
+  parseStudentProfileUpdate,
+  ProfileService,
+} = require('../dist/auth/profile.service.js');
 const {
   addIsoDays,
   isIsoDate,
   isoWeekday,
   localSchoolDate,
-} = require('../dist/school-calendar.js');
+} = require('../dist/common/school-calendar.js');
 const {
   createSessionToken,
   verifySessionToken,
-} = require('../dist/session-token.js');
-const { verifyTelegramInitData } = require('../dist/telegram-auth.js');
+} = require('../dist/common/session-token.js');
+const { verifyTelegramInitData } = require('../dist/auth/telegram-auth.js');
 
 function signedInitData(botToken, user, authDate) {
   const parameters = new URLSearchParams({
@@ -113,6 +117,64 @@ test('requires a valid activation code and consent for teacher registration', ()
   );
 });
 
+test('student profile updates validate and only modify name and email', async () => {
+  const previousTimezone = process.env.APP_TIMEZONE;
+  process.env.APP_TIMEZONE = 'Asia/Irkutsk';
+  const updates = [];
+  const pool = {
+    async execute(query, parameters) {
+      if (query.includes('SELECT telegram_user_id, first_name, last_name')) {
+        return [[{ telegram_user_id: '12345', first_name: 'Иван', last_name: 'Иванов' }]];
+      }
+      if (query.includes('JOIN students s ON s.app_user_id = au.id')) {
+        return [[{
+          app_user_id: '42',
+          full_name: updates[0]?.[0] ?? 'Иван Иванов',
+          phone_number: '+7 900 000-00-00',
+          email: updates[0]?.[1] ?? 'ivan@example.com',
+          course_name: '3 курс',
+          group_name: '02371-ДБ',
+        }]];
+      }
+      if (query.includes('UPDATE students')) {
+        updates.push(parameters);
+        return [{ affectedRows: 1 }];
+      }
+      throw new Error(`Unexpected query: ${query}`);
+    },
+  };
+  const service = new ProfileService({ getPool: () => pool });
+
+  try {
+    const update = parseStudentProfileUpdate({
+      full_name: 'Петров Пётр Иванович',
+      email: 'PETROV@example.com',
+      course_name: 'другая группа',
+    });
+    assert.deepEqual(update, {
+      full_name: 'Петров Пётр Иванович',
+      email: 'petrov@example.com',
+    });
+    assert.deepEqual(await service.updateStudentProfile('42', update), {
+      role: 'STUDENT',
+      is_admin: false,
+      full_name: 'Петров Пётр Иванович',
+      phone: '+7 900 000-00-00',
+      email: 'petrov@example.com',
+      course_name: '3 курс',
+      group_name: '02371-ДБ',
+    });
+    assert.deepEqual(updates, [['Петров Пётр Иванович', 'petrov@example.com', '42']]);
+    assert.throws(
+      () => parseStudentProfileUpdate({ full_name: 'Invalid 123', email: 'bad' }),
+      /корректное ФИО/,
+    );
+  } finally {
+    if (previousTimezone === undefined) delete process.env.APP_TIMEZONE;
+    else process.env.APP_TIMEZONE = previousTimezone;
+  }
+});
+
 test('only server-configured Telegram IDs are administrators', () => {
   const previous = process.env.ADMIN_TELEGRAM_IDS;
   process.env.ADMIN_TELEGRAM_IDS = '12345, 67890';
@@ -152,7 +214,8 @@ test('allows an administrator with an active student profile to use student mode
       throw new Error(`Unexpected query: ${query}`);
     },
   };
-  const authService = new AuthService({ getPool: () => pool }, {});
+  const database = { getPool: () => pool };
+  const authService = new AuthService(database, {}, new ProfileService(database));
 
   try {
     const profile = await authService.getProfile('42');

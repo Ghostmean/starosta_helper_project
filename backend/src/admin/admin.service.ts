@@ -8,16 +8,19 @@ import {
 } from '@nestjs/common';
 import { createHash, randomBytes } from 'node:crypto';
 import { ResultSetHeader, RowDataPacket } from 'mysql2';
-import { isConfiguredAdmin } from './admin-access';
-import { DatabaseService } from './database.service';
+import { isConfiguredAdmin } from '../common/admin-access';
 import {
   addIsoDays,
   isIsoDate,
   isoWeekday,
   localSchoolDate,
   SchoolWeekType,
-} from './school-calendar';
-import { ScheduleGroup, ScheduleService } from './schedule.service';
+} from '../common/school-calendar';
+import { DatabaseService } from '../database/database.service';
+import {
+  ScheduleGroup,
+  ScheduleService,
+} from '../schedule/schedule.service';
 
 export type GroupRole = 'STAROSTA' | 'DEPUTY';
 

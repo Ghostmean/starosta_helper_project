@@ -17,7 +17,7 @@ import {
   ReviewedMark,
   StudentMark,
 } from './attendance.service';
-import { readSessionCookie, verifySessionToken } from './session-token';
+import { readSessionCookie, verifySessionToken } from '../common/session-token';
 
 interface MarkBody {
   instance_id?: unknown;
@@ -107,6 +107,24 @@ export class AttendanceController {
     @Query('date') date?: string,
   ) {
     return this.attendanceService.getAttendanceRegister(
+      currentAppUserId(request),
+      date,
+    );
+  }
+
+  @Get('summary')
+  getStudentAttendanceSummary(@Req() request: Request) {
+    return this.attendanceService.getStudentAttendanceSummary(
+      currentAppUserId(request),
+    );
+  }
+
+  @Get('weekly-report')
+  getWeeklyAttendanceReport(
+    @Req() request: Request,
+    @Query('date') date?: string,
+  ) {
+    return this.attendanceService.getWeeklyAttendanceReport(
       currentAppUserId(request),
       date,
     );

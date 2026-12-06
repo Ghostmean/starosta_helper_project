@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { parseSheet } = require('../dist/schedule-parser.js');
+const { parseSheet } = require('../dist/schedule/schedule-parser.js');
 
 function makeSheet(subjectRows, merges = []) {
   const sheet = { '!ref': 'A1:E10', '!merges': merges };

@@ -1,17 +1,12 @@
 import { basename, join, resolve } from 'node:path';
 import { Module } from '@nestjs/common';
 import { ServeStaticModule } from '@nestjs/serve-static';
-import { HealthController } from './health.controller';
-import { AdminController } from './admin.controller';
-import { AdminService } from './admin.service';
-import { AttendanceController } from './attendance.controller';
-import { AttendanceService } from './attendance.service';
-import { AuthController } from './auth.controller';
-import { AuthService } from './auth.service';
-import { DatabaseService } from './database.service';
-import { ScheduleController } from './schedule.controller';
-import { ScheduleService } from './schedule.service';
-import { TelegramBotService } from './telegram-bot.service';
+import { AdminModule } from './admin/admin.module';
+import { AttendanceModule } from './attendance/attendance.module';
+import { AuthModule } from './auth/auth.module';
+import { HealthModule } from './health/health.module';
+import { ScheduleModule } from './schedule/schedule.module';
+import { TelegramModule } from './telegram/telegram.module';
 
 const projectDirectory =
   basename(process.cwd()).toLowerCase() === 'backend'
@@ -25,21 +20,12 @@ const frontendDirectory = process.env.FRONTEND_DIST ?? join(projectDirectory, 'f
       rootPath: frontendDirectory,
       exclude: ['/api/{*any}'],
     }),
-  ],
-  controllers: [
-    HealthController,
-    AdminController,
-    AttendanceController,
-    AuthController,
-    ScheduleController,
-  ],
-  providers: [
-    AdminService,
-    AttendanceService,
-    DatabaseService,
-    AuthService,
-    ScheduleService,
-    TelegramBotService,
+    AdminModule,
+    AttendanceModule,
+    AuthModule,
+    HealthModule,
+    ScheduleModule,
+    TelegramModule,
   ],
 })
 export class AppModule {}

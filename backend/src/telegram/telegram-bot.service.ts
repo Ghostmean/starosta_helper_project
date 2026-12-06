@@ -7,7 +7,7 @@ import {
   ParsedSchedule,
   ScheduleParseError,
   WeekPattern,
-} from './schedule-parser';
+} from '../schedule/schedule-parser';
 
 interface ScheduleSelection {
   courseName?: string;

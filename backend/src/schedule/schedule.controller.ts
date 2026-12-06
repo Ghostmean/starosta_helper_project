@@ -8,8 +8,8 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
-import { AuthService } from './auth.service';
-import { readSessionCookie, verifySessionToken } from './session-token';
+import { ProfileService } from '../auth/profile.service';
+import { readSessionCookie, verifySessionToken } from '../common/session-token';
 import {
   ScheduleGroup,
   ScheduleResponse,
@@ -21,7 +21,7 @@ import {
 export class ScheduleController {
   constructor(
     @Inject(ScheduleService) private readonly scheduleService: ScheduleService,
-    @Inject(AuthService) private readonly authService: AuthService,
+    @Inject(ProfileService) private readonly profileService: ProfileService,
   ) {}
 
   @Get()
@@ -33,7 +33,7 @@ export class ScheduleController {
     const token = readSessionCookie(request.headers.cookie);
     if (token) {
       const appUserId = verifySessionToken(token);
-      const profile = await this.authService.getProfile(appUserId);
+      const profile = await this.profileService.getProfile(appUserId);
       if (profile.role !== 'STUDENT') {
         throw new ForbiddenException('Расписание учебной группы доступно студентам.');
       }
@@ -62,7 +62,7 @@ export class ScheduleController {
   ): Promise<TeacherScheduleResponse> {
     const token = readSessionCookie(request.headers.cookie);
     if (!token) throw new UnauthorizedException('Войдите в аккаунт преподавателя.');
-    const profile = await this.authService.getProfile(verifySessionToken(token));
+    const profile = await this.profileService.getProfile(verifySessionToken(token));
     if (profile.role !== 'TEACHER' || !profile.instructor_name) {
       throw new ForbiddenException('Расписание преподавателя недоступно для этого профиля.');
     }

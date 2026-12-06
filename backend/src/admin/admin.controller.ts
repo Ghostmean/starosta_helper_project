@@ -10,9 +10,9 @@ import {
   UnauthorizedException,
 } from '@nestjs/common';
 import type { Request } from 'express';
+import { isIsoDate, isSchoolWeekType } from '../common/school-calendar';
+import { readSessionCookie, verifySessionToken } from '../common/session-token';
 import { AdminService } from './admin.service';
-import { isIsoDate, isSchoolWeekType } from './school-calendar';
-import { readSessionCookie, verifySessionToken } from './session-token';
 
 interface GroupRoleBody {
   student_id?: unknown;

@@ -8,6 +8,7 @@ type ProfileRole = 'STUDENT' | 'TEACHER' | 'ADMIN'
 type StudentMark = 'PRESENT' | 'LATE' | 'ABSENT'
 type AbsenceReason = 'ILLNESS' | 'OTHER'
 type GroupRole = 'STAROSTA' | 'DEPUTY'
+type StudentSection = 'schedule' | 'profile' | 'attendance' | 'group' | 'register' | 'weekly-report'
 
 type Lesson = {
   day_of_week: number
@@ -34,6 +35,33 @@ type AttendanceRegister = {
       student_mark: StudentMark | null
       marked_by_representative: boolean
     }>
+  }>
+}
+
+type StudentAttendanceSummary = {
+  current_date: string
+  semester_start: string
+  total_lessons: number
+  attended_lessons: number
+  missed_lessons: number
+  attendance_percentage: number
+}
+
+type WeeklyAttendanceReport = {
+  week_start: string
+  week_end: string
+  current_date: string
+  semester_start: string
+  course_name: string
+  group_name: string
+  lessons: Array<Lesson & {
+    date: string
+    instance_id: string
+    present_count: number
+    late_count: number
+    absent_count: number
+    unmarked_count: number
+    total_students: number
   }>
 }
 
@@ -128,7 +156,8 @@ const groups = ref<ScheduleGroup[]>([])
 const selectedCourseName = ref('')
 const selectedGroupKey = ref('')
 const registrationStep = ref<1 | 2>(1)
-const studentScheduleView = ref<'schedule' | 'group' | 'attendance'>('schedule')
+const studentSection = ref<StudentSection>('schedule')
+const menuOpen = ref(false)
 const selectedDay = ref(currentDayOfWeek())
 const fullName = ref('')
 const phone = ref('')
@@ -155,6 +184,18 @@ const attendanceRegisterLoading = ref(false)
 const attendanceRegisterError = ref('')
 const selectedRegisterLessonId = ref('')
 const markingGroupStudent = ref('')
+const attendanceSummary = ref<StudentAttendanceSummary | null>(null)
+const attendanceSummaryLoading = ref(false)
+const attendanceSummaryError = ref('')
+const weeklyReport = ref<WeeklyAttendanceReport | null>(null)
+const weeklyReportDate = ref('')
+const weeklyReportLoading = ref(false)
+const weeklyReportError = ref('')
+const profileFullName = ref('')
+const profileEmail = ref('')
+const profileSaving = ref(false)
+const profileError = ref('')
+const profileMessage = ref('')
 const reviewQueue = ref<ReviewQueueItem[]>([])
 const adminGroups = ref<ScheduleGroup[]>([])
 const selectedAdminGroupKey = ref('')
@@ -181,14 +222,26 @@ const selectedRegisterLesson = computed(
     ) ?? null,
 )
 
-const studentMenuChoice = computed({
-  get: () => studentScheduleView.value,
-  set: (view: 'schedule' | 'group' | 'attendance') => {
-    if (view === 'group') void showGroupRoster()
-    else if (view === 'attendance') void showAttendanceRegister()
-    else studentScheduleView.value = 'schedule'
-  },
+const attendanceChartStyle = computed(() => {
+  const percentage = attendanceSummary.value?.attendance_percentage ?? 0
+  return {
+    background: `conic-gradient(var(--green-dark) ${percentage}%, var(--line) ${percentage}% 100%)`,
+  }
 })
+
+function shiftIsoDate(date: string, days: number): string {
+  const [year, month, day] = date.split('-').map(Number)
+  return new Date(Date.UTC(year, month - 1, day + days, 12))
+    .toISOString()
+    .slice(0, 10)
+}
+
+const dateForPreviousWeek = computed(() =>
+  weeklyReport.value ? shiftIsoDate(weeklyReport.value.week_start, -7) : '',
+)
+const dateForNextWeek = computed(() =>
+  weeklyReport.value ? shiftIsoDate(weeklyReport.value.week_start, 7) : '',
+)
 
 const courses = computed(() =>
   [...new Set(groups.value.map((group) => group.course_name))].sort((a, b) =>
@@ -461,7 +514,7 @@ async function loadProfileHome(): Promise<void> {
 
 async function loadStudentSchedule(): Promise<void> {
   screen.value = 'schedule'
-  studentScheduleView.value = 'schedule'
+  studentSection.value = 'schedule'
   scheduleLoading.value = true
   error.value = ''
   try {
@@ -499,7 +552,6 @@ async function loadGroupRoster(): Promise<void> {
     if (response.status === 403) {
       rosterAccess.value = 'denied'
       groupRoster.value = null
-      studentScheduleView.value = 'schedule'
       return
     }
     if (!response.ok) {
@@ -517,9 +569,8 @@ async function loadGroupRoster(): Promise<void> {
 }
 
 async function showGroupRoster(): Promise<void> {
-  studentScheduleView.value = 'schedule'
   await loadGroupRoster()
-  if (rosterAccess.value === 'allowed') studentScheduleView.value = 'group'
+  if (rosterAccess.value === 'allowed') studentSection.value = 'group'
 }
 
 async function loadAttendanceRegister(preserveCurrent = false): Promise<void> {
@@ -554,9 +605,115 @@ async function loadAttendanceRegister(preserveCurrent = false): Promise<void> {
   }
 }
 
-async function showAttendanceRegister(): Promise<void> {
-  studentScheduleView.value = 'attendance'
-  await loadAttendanceRegister()
+async function loadAttendanceSummary(): Promise<void> {
+  attendanceSummaryLoading.value = true
+  attendanceSummaryError.value = ''
+  try {
+    const response = await fetch('/api/attendance/summary', {
+      credentials: 'same-origin',
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось загрузить сводку посещаемости.'))
+    }
+    attendanceSummary.value = (await response.json()) as StudentAttendanceSummary
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    attendanceSummaryError.value = reason instanceof Error
+      ? reason.message
+      : 'Не удалось загрузить сводку посещаемости.'
+  } finally {
+    attendanceSummaryLoading.value = false
+  }
+}
+
+async function loadWeeklyReport(): Promise<void> {
+  weeklyReportLoading.value = true
+  weeklyReportError.value = ''
+  try {
+    const query = weeklyReportDate.value
+      ? `?${new URLSearchParams({ date: weeklyReportDate.value })}`
+      : ''
+    const response = await fetch(`/api/attendance/weekly-report${query}`, {
+      credentials: 'same-origin',
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось загрузить недельный отчёт.'))
+    }
+    const result = (await response.json()) as WeeklyAttendanceReport
+    weeklyReport.value = result
+    if (!weeklyReportDate.value) weeklyReportDate.value = result.current_date
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    weeklyReportError.value = reason instanceof Error
+      ? reason.message
+      : 'Не удалось загрузить недельный отчёт.'
+  } finally {
+    weeklyReportLoading.value = false
+  }
+}
+
+function moveReportWeek(offset: number): void {
+  if (!weeklyReport.value) return
+  const candidate = shiftIsoDate(weeklyReport.value.week_start, offset * 7)
+  if (candidate < weeklyReport.value.semester_start || candidate > weeklyReport.value.current_date) return
+  weeklyReportDate.value = candidate
+  void loadWeeklyReport()
+}
+
+async function saveProfile(): Promise<void> {
+  profileError.value = ''
+  profileMessage.value = ''
+  profileSaving.value = true
+  try {
+    const response = await fetch('/api/auth/profile', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        full_name: profileFullName.value,
+        email: profileEmail.value,
+      }),
+      signal: controller.signal,
+    })
+    if (!response.ok) {
+      throw new Error(await responseError(response, 'Не удалось сохранить профиль.'))
+    }
+    const result = (await response.json()) as { profile: StudentProfile }
+    profile.value = result.profile
+    profileFullName.value = result.profile.full_name
+    profileEmail.value = result.profile.email ?? ''
+    profileMessage.value = 'Профиль сохранён.'
+  } catch (reason: unknown) {
+    if (reason instanceof DOMException && reason.name === 'AbortError') return
+    profileError.value = reason instanceof Error
+      ? reason.message
+      : 'Не удалось сохранить профиль.'
+  } finally {
+    profileSaving.value = false
+  }
+}
+
+async function selectStudentSection(section: StudentSection): Promise<void> {
+  menuOpen.value = false
+  if (section === 'group') {
+    await showGroupRoster()
+    return
+  }
+  studentSection.value = section
+  if (section === 'profile' && profile.value) {
+    profileFullName.value = profile.value.full_name
+    profileEmail.value = profile.value.email ?? ''
+    profileError.value = ''
+    profileMessage.value = ''
+  } else if (section === 'attendance') {
+    await loadAttendanceSummary()
+  } else if (section === 'register') {
+    await loadAttendanceRegister()
+  } else if (section === 'weekly-report') {
+    await loadWeeklyReport()
+  }
 }
 
 async function markGroupStudent(
@@ -616,6 +773,7 @@ async function loadTeacherSchedule(): Promise<void> {
       lessons: result.lessons,
     }
     selectedDay.value = currentDayOfWeek()
+      studentSection.value = 'schedule'
     screen.value = 'schedule'
   } catch (reason: unknown) {
     if (reason instanceof DOMException && reason.name === 'AbortError') return
@@ -968,6 +1126,16 @@ onBeforeUnmount(() => controller.abort())
       </div>
       <span class="brand-name">Староста</span>
       <span class="beta-badge">ТЕСТ</span>
+      <button
+        v-if="profile && screen === 'schedule'"
+        class="menu-trigger"
+        type="button"
+        :aria-expanded="menuOpen"
+        aria-label="Открыть меню"
+        @click="menuOpen = true"
+      >
+        <span aria-hidden="true">☰</span>
+      </button>
     </header>
 
     <section v-if="screen !== 'schedule'" class="welcome">
@@ -1337,17 +1505,6 @@ onBeforeUnmount(() => controller.abort())
         <span class="calendar-icon" aria-hidden="true">▦</span>
       </div>
 
-      <label
-        v-if="profile?.role === 'STUDENT' && rosterAccess === 'allowed'"
-        class="student-view-menu"
-      >
-        <span>Раздел</span>
-        <select v-model="studentMenuChoice" aria-label="Выбрать раздел">
-          <option value="schedule">Расписание</option>
-          <option value="group">Моя группа</option>
-          <option value="attendance">Посещаемость</option>
-        </select>
-      </label>
       <div v-if="rosterAccess === 'error'" class="roster-error" role="alert">
         <span>{{ rosterError }}</span>
         <button type="button" class="text-button" :disabled="rosterLoading" @click="loadGroupRoster">
@@ -1356,7 +1513,7 @@ onBeforeUnmount(() => controller.abort())
       </div>
 
       <section
-        v-if="profile?.role === 'STUDENT' && studentScheduleView === 'group' && groupRoster"
+        v-if="profile?.role === 'STUDENT' && studentSection === 'group' && groupRoster"
         class="group-roster"
         aria-labelledby="roster-heading"
       >
@@ -1396,7 +1553,91 @@ onBeforeUnmount(() => controller.abort())
       </section>
 
       <section
-        v-else-if="profile?.role === 'STUDENT' && studentScheduleView === 'attendance'"
+        v-else-if="profile?.role === 'STUDENT' && studentSection === 'profile'"
+        class="profile-page"
+        aria-labelledby="student-profile-heading"
+      >
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow muted">ЛИЧНЫЕ ДАННЫЕ</p>
+            <h3 id="student-profile-heading">Профиль</h3>
+          </div>
+          <span class="profile-avatar" aria-hidden="true">
+            {{ profileFullName.slice(0, 1).toLocaleUpperCase('ru-RU') }}
+          </span>
+        </div>
+        <form class="registration-form profile-form" @submit.prevent="saveProfile">
+          <label>
+            ФИО
+            <input v-model.trim="profileFullName" autocomplete="name" maxlength="200" required />
+          </label>
+          <label>
+            Email
+            <input v-model.trim="profileEmail" type="email" autocomplete="email" maxlength="254" required />
+          </label>
+          <div class="profile-readonly">
+            <span>Учебная группа</span>
+            <strong>{{ profile.course_name }} · {{ profile.group_name }}</strong>
+          </div>
+          <p v-if="profileError" class="form-error" role="alert">{{ profileError }}</p>
+          <p v-if="profileMessage" class="profile-success" role="status">{{ profileMessage }}</p>
+          <button class="primary-button" type="submit" :disabled="profileSaving">
+            {{ profileSaving ? 'Сохраняем…' : 'Сохранить профиль' }}
+          </button>
+        </form>
+      </section>
+
+      <section
+        v-else-if="profile?.role === 'STUDENT' && studentSection === 'attendance'"
+        class="attendance-summary"
+        aria-labelledby="attendance-summary-heading"
+      >
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow muted">ТЕКУЩИЙ СЕМЕСТР</p>
+            <h3 id="attendance-summary-heading">Посещаемость</h3>
+          </div>
+        </div>
+        <p v-if="attendanceSummaryError" class="form-error" role="alert">{{ attendanceSummaryError }}</p>
+        <p v-if="attendanceSummaryLoading" class="today-loading">Считаем посещаемость…</p>
+        <template v-if="attendanceSummary">
+          <div class="attendance-chart-wrap">
+            <div
+              class="attendance-chart"
+              :style="attendanceChartStyle"
+              role="img"
+              :aria-label="`Посещаемость ${attendanceSummary.attendance_percentage} процентов`"
+            >
+              <div class="attendance-chart-center">
+                <strong>{{ attendanceSummary.attendance_percentage }}%</strong>
+                <span>посещаемость</span>
+              </div>
+            </div>
+          </div>
+          <div class="attendance-summary-stats">
+            <div>
+              <span class="summary-dot attended" />
+              <span>Посещено</span>
+              <strong>{{ attendanceSummary.attended_lessons }}</strong>
+            </div>
+            <div>
+              <span class="summary-dot missed" />
+              <span>Пропущено</span>
+              <strong>{{ attendanceSummary.missed_lessons }}</strong>
+            </div>
+          </div>
+          <p class="roster-note">
+            Учтено {{ attendanceSummary.total_lessons }} пар с {{ formatSchoolDate(attendanceSummary.semester_start) }}.
+            Пары без отметки считаются пропущенными; опоздание считается посещением.
+          </p>
+          <p v-if="attendanceSummary.total_lessons === 0" class="today-empty">
+            За этот семестр пока нет занятий по расписанию.
+          </p>
+        </template>
+      </section>
+
+      <section
+        v-else-if="profile?.role === 'STUDENT' && studentSection === 'register'"
         class="attendance-register"
         aria-labelledby="attendance-register-heading"
       >
@@ -1496,6 +1737,81 @@ onBeforeUnmount(() => controller.abort())
               </div>
             </article>
           </template>
+        </template>
+      </section>
+
+      <section
+        v-else-if="profile?.role === 'STUDENT' && studentSection === 'weekly-report'"
+        class="weekly-report"
+        aria-labelledby="weekly-report-heading"
+      >
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow muted">ОТЧЁТ СТАРОСТЫ</p>
+            <h3 id="weekly-report-heading">Недельная посещаемость</h3>
+          </div>
+        </div>
+        <form class="register-date-form" @submit.prevent="loadWeeklyReport">
+          <label>
+            Выберите дату недели
+            <input
+              v-model="weeklyReportDate"
+              type="date"
+              :min="weeklyReport?.semester_start"
+              :max="weeklyReport?.current_date"
+              required
+            />
+          </label>
+          <button class="small-button" type="submit" :disabled="weeklyReportLoading">
+            Показать
+          </button>
+        </form>
+        <p v-if="weeklyReportError" class="form-error" role="alert">{{ weeklyReportError }}</p>
+        <p v-if="weeklyReportLoading" class="today-loading">Загружаем отчёт…</p>
+        <template v-if="weeklyReport">
+          <div class="report-week-nav">
+            <button
+              class="small-button"
+              type="button"
+              aria-label="Предыдущая неделя"
+              :disabled="dateForPreviousWeek < weeklyReport.semester_start || weeklyReportLoading"
+              @click="moveReportWeek(-1)"
+            >
+              ←
+            </button>
+            <strong>{{ formatSchoolDate(weeklyReport.week_start) }} — {{ formatSchoolDate(weeklyReport.week_end) }}</strong>
+            <button
+              class="small-button"
+              type="button"
+              aria-label="Следующая неделя"
+              :disabled="dateForNextWeek > weeklyReport.current_date || weeklyReportLoading"
+              @click="moveReportWeek(1)"
+            >
+              →
+            </button>
+          </div>
+          <article
+            v-for="lesson in weeklyReport.lessons"
+            :key="lesson.instance_id"
+            class="weekly-report-lesson"
+          >
+            <div class="report-lesson-title">
+              <div>
+                <strong>{{ lesson.subject }}</strong>
+                <span>{{ formatSchoolDate(lesson.date) }} · {{ lesson.starts_at.slice(0, 5) }}–{{ lesson.ends_at.slice(0, 5) }}</span>
+              </div>
+              <span class="report-total">{{ lesson.total_students }} чел.</span>
+            </div>
+            <div class="report-counts">
+              <span><i class="report-present" />Были <strong>{{ lesson.present_count }}</strong></span>
+              <span><i class="report-late" />Опоздали <strong>{{ lesson.late_count }}</strong></span>
+              <span><i class="report-absent" />Не были <strong>{{ lesson.absent_count }}</strong></span>
+              <span><i class="report-unmarked" />Без отметки <strong>{{ lesson.unmarked_count }}</strong></span>
+            </div>
+          </article>
+          <p v-if="weeklyReport.lessons.length === 0" class="today-empty">
+            На этой неделе занятий по расписанию нет.
+          </p>
         </template>
       </section>
 
@@ -1679,6 +1995,110 @@ onBeforeUnmount(() => controller.abort())
         </button>
       </div>
     </section>
+
+    <div
+      v-if="menuOpen && profile && screen === 'schedule'"
+      class="menu-overlay"
+      @click.self="menuOpen = false"
+    >
+      <section
+        class="menu-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="menu-sheet-heading"
+      >
+        <div class="menu-sheet-handle" aria-hidden="true" />
+        <div class="menu-sheet-heading">
+          <div>
+            <p class="eyebrow muted">{{ profile.full_name }}</p>
+            <h2 id="menu-sheet-heading">Меню</h2>
+          </div>
+          <button
+            class="menu-close"
+            type="button"
+            aria-label="Закрыть меню"
+            @click="menuOpen = false"
+          >
+            ×
+          </button>
+        </div>
+        <nav v-if="profile.role === 'STUDENT'" class="menu-items" aria-label="Разделы приложения">
+          <button
+            type="button"
+            :class="{ active: studentSection === 'schedule' }"
+            @click="selectStudentSection('schedule')"
+          >
+            <span class="menu-item-icon" aria-hidden="true">▦</span>
+            <span>Расписание</span>
+          </button>
+          <button
+            type="button"
+            :class="{ active: studentSection === 'profile' }"
+            @click="selectStudentSection('profile')"
+          >
+            <span class="menu-item-icon" aria-hidden="true">○</span>
+            <span>Профиль</span>
+          </button>
+          <button
+            type="button"
+            :class="{ active: studentSection === 'attendance' }"
+            @click="selectStudentSection('attendance')"
+          >
+            <span class="menu-item-icon" aria-hidden="true">◔</span>
+            <span>Посещаемость</span>
+          </button>
+          <template v-if="rosterAccess === 'allowed'">
+            <button
+              type="button"
+              :class="{ active: studentSection === 'group' }"
+              @click="selectStudentSection('group')"
+            >
+              <span class="menu-item-icon" aria-hidden="true">♧</span>
+              <span>Список группы</span>
+            </button>
+            <button
+              type="button"
+              :class="{ active: studentSection === 'register' }"
+              @click="selectStudentSection('register')"
+            >
+              <span class="menu-item-icon" aria-hidden="true">☑</span>
+              <span>Список посещаемости</span>
+            </button>
+            <button
+              type="button"
+              :class="{ active: studentSection === 'weekly-report' }"
+              @click="selectStudentSection('weekly-report')"
+            >
+              <span class="menu-item-icon" aria-hidden="true">▤</span>
+              <span>Недельный отчёт</span>
+            </button>
+          </template>
+        </nav>
+        <nav v-else class="menu-items" aria-label="Разделы преподавателя">
+          <button
+            type="button"
+            :class="{ active: studentSection === 'schedule' }"
+            @click="selectStudentSection('schedule')"
+          >
+            <span class="menu-item-icon" aria-hidden="true">▦</span>
+            <span>Моё расписание</span>
+          </button>
+        </nav>
+        <div class="menu-footer">
+          <button
+            v-if="profile.is_admin && profile.role === 'STUDENT'"
+            class="menu-secondary-action"
+            type="button"
+            @click="menuOpen = false; loadAdminHome()"
+          >
+            Администрирование
+          </button>
+          <button class="menu-logout" type="button" :disabled="submitting" @click="logout">
+            Выйти из аккаунта
+          </button>
+        </div>
+      </section>
+    </div>
 
     <footer class="app-footer">
       <span class="footer-dot" />

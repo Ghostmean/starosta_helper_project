@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { formatDaySchedule } = require('../dist/telegram-bot.service.js');
+const { formatDaySchedule } = require('../dist/telegram/telegram-bot.service.js');
 
 test('formats and sorts a selected day, including week and room details', () => {
   const schedule = {

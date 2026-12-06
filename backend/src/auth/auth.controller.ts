@@ -5,6 +5,7 @@ import {
   Get,
   HttpCode,
   Inject,
+  Patch,
   Post,
   Req,
   Res,
@@ -21,7 +22,8 @@ import {
   SESSION_COOKIE_NAME,
   SESSION_MAX_AGE_SECONDS,
   verifySessionToken,
-} from './session-token';
+} from '../common/session-token';
+import { parseStudentProfileUpdate } from './profile.service';
 
 interface TelegramAuthBody {
   initData?: unknown;
@@ -101,6 +103,19 @@ export class AuthController {
     if (!token) throw new UnauthorizedException('Войдите в аккаунт.');
     const appUserId = verifySessionToken(token);
     return { profile: await this.authService.getProfile(appUserId) };
+  }
+
+  @Patch('profile')
+  async updateProfile(@Req() request: Request, @Body() body: unknown) {
+    const token = readSessionCookie(request.headers.cookie);
+    if (!token) throw new UnauthorizedException('Войдите в аккаунт.');
+    const update = parseStudentProfileUpdate(body);
+    return {
+      profile: await this.authService.updateProfile(
+        verifySessionToken(token),
+        update,
+      ),
+    };
   }
 
   @Post('logout')
