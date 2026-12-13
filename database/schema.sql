@@ -38,6 +38,32 @@ CREATE TABLE app_users (
     CONSTRAINT app_users_telegram_user_unique UNIQUE (telegram_user_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE instructors (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(200) NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    CONSTRAINT instructors_name_unique UNIQUE (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE classrooms (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    CONSTRAINT classrooms_name_unique UNIQUE (name)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE schedule_weeks (
+    id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    week_start DATE NOT NULL,
+    created_by_user_id BIGINT,
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6)
+        ON UPDATE CURRENT_TIMESTAMP(6),
+    CONSTRAINT schedule_weeks_start_unique UNIQUE (week_start),
+    CONSTRAINT schedule_weeks_created_by_fk
+        FOREIGN KEY (created_by_user_id) REFERENCES app_users(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE students (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     app_user_id BIGINT,
@@ -56,13 +82,17 @@ CREATE TABLE students (
 CREATE TABLE teachers (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     app_user_id BIGINT NOT NULL,
+    instructor_id BIGINT,
     full_name VARCHAR(200) NOT NULL,
     instructor_name VARCHAR(200) NOT NULL,
     created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
     CONSTRAINT teachers_app_user_unique UNIQUE (app_user_id),
+    CONSTRAINT teachers_instructor_id_unique UNIQUE (instructor_id),
     CONSTRAINT teachers_instructor_name_unique UNIQUE (instructor_name),
     CONSTRAINT teachers_app_user_fk
-        FOREIGN KEY (app_user_id) REFERENCES app_users(id) ON DELETE CASCADE
+        FOREIGN KEY (app_user_id) REFERENCES app_users(id) ON DELETE CASCADE,
+    CONSTRAINT teachers_instructor_fk
+        FOREIGN KEY (instructor_id) REFERENCES instructors(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE teacher_activation_codes (
@@ -150,6 +180,8 @@ CREATE TABLE lesson_templates (
     week_pattern ENUM('EVERY', 'TOP', 'BOTTOM') NOT NULL,
     starts_at TIME NOT NULL,
     ends_at TIME NOT NULL,
+    instructor_id BIGINT,
+    classroom_id BIGINT,
     subject VARCHAR(200) NOT NULL,
     instructor_name VARCHAR(200),
     room VARCHAR(100),
@@ -159,7 +191,13 @@ CREATE TABLE lesson_templates (
     CONSTRAINT lesson_templates_valid_times CHECK (ends_at > starts_at),
     CONSTRAINT lesson_templates_import_fk
         FOREIGN KEY (schedule_import_id) REFERENCES schedule_imports(id) ON DELETE RESTRICT,
-    INDEX lesson_templates_import_idx (schedule_import_id)
+    CONSTRAINT lesson_templates_instructor_fk
+        FOREIGN KEY (instructor_id) REFERENCES instructors(id) ON DELETE RESTRICT,
+    CONSTRAINT lesson_templates_classroom_fk
+        FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE RESTRICT,
+    INDEX lesson_templates_import_idx (schedule_import_id),
+    INDEX lesson_templates_instructor_idx (instructor_id),
+    INDEX lesson_templates_classroom_idx (classroom_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE lesson_template_groups (
@@ -174,8 +212,11 @@ CREATE TABLE lesson_template_groups (
 
 CREATE TABLE lesson_instances (
     id BIGINT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-    source_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    source_key CHAR(64) CHARACTER SET ascii COLLATE ascii_bin,
     lesson_template_id BIGINT,
+    schedule_week_id BIGINT,
+    instructor_id BIGINT,
+    classroom_id BIGINT,
     original_date DATE,
     lesson_date DATE NOT NULL,
     starts_at TIME NOT NULL,
@@ -198,7 +239,18 @@ CREATE TABLE lesson_instances (
     CONSTRAINT lesson_instances_source_key_unique UNIQUE (source_key),
     CONSTRAINT lesson_instances_template_fk
         FOREIGN KEY (lesson_template_id) REFERENCES lesson_templates(id) ON DELETE RESTRICT,
-    INDEX lesson_instances_date_idx (lesson_date, starts_at)
+    CONSTRAINT lesson_instances_week_fk
+        FOREIGN KEY (schedule_week_id) REFERENCES schedule_weeks(id) ON DELETE RESTRICT,
+    CONSTRAINT lesson_instances_instructor_fk
+        FOREIGN KEY (instructor_id) REFERENCES instructors(id) ON DELETE RESTRICT,
+    CONSTRAINT lesson_instances_classroom_fk
+        FOREIGN KEY (classroom_id) REFERENCES classrooms(id) ON DELETE RESTRICT,
+    INDEX lesson_instances_date_idx (lesson_date, starts_at),
+    INDEX lesson_instances_week_idx (schedule_week_id, lesson_date, starts_at),
+    INDEX lesson_instances_instructor_conflict_idx
+        (instructor_id, lesson_date, starts_at, ends_at, status),
+    INDEX lesson_instances_classroom_conflict_idx
+        (classroom_id, lesson_date, starts_at, ends_at, status)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE lesson_instance_groups (

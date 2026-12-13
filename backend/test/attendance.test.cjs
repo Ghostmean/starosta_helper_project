@@ -120,6 +120,9 @@ function createRegisterService({ isRepresentative = true, semesterStart, saveRes
       return {
         async beginTransaction() {},
         async execute(query) {
+          if (query.includes('INSERT INTO schedule_weeks')) {
+            return [{ insertId: '44' }];
+          }
           if (query.includes('INSERT INTO lesson_instances')) {
             return [{ insertId: '801' }];
           }
@@ -301,6 +304,7 @@ function createAnalyticsService() {
       return {
         async beginTransaction() {},
         async execute(query) {
+          if (query.includes('INSERT INTO schedule_weeks')) return [{ insertId: '44' }];
           if (query.includes('INSERT INTO lesson_instances')) return [{ insertId: '801' }];
           if (query.includes('INSERT IGNORE INTO lesson_instance_groups')) {
             return [{ affectedRows: 1 }];

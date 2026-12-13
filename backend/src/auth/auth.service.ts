@@ -345,10 +345,18 @@ export class AuthService {
         throw new ConflictException('Для этого Telegram-аккаунта профиль уже создан.');
       }
 
+      const [instructorResult] = await connection.execute<ResultSetHeader>(
+        `INSERT INTO instructors (name)
+         VALUES (?)
+         ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)`,
+        [registration.instructor_name],
+      );
+      const instructorId = String(instructorResult.insertId);
+
       await connection.execute(
-        `INSERT INTO teachers (app_user_id, full_name, instructor_name)
-         VALUES (?, ?, ?)`,
-        [appUserId, registration.full_name, registration.instructor_name],
+        `INSERT INTO teachers (app_user_id, instructor_id, full_name, instructor_name)
+         VALUES (?, ?, ?, ?)`,
+        [appUserId, instructorId, registration.full_name, registration.instructor_name],
       );
       const [codeUpdate] = await connection.execute<ResultSetHeader>(
         `UPDATE teacher_activation_codes

@@ -1146,8 +1146,37 @@ export class AttendanceService {
     const connection = await this.database.getPool().getConnection();
     try {
       await connection.beginTransaction();
+      const [weekResult] = await connection.execute<ResultSetHeader>(
+        `INSERT INTO schedule_weeks (week_start)
+         VALUES (DATE_SUB(?, INTERVAL WEEKDAY(?) DAY))
+         ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)`,
+        [date, date],
+      );
+      const weekId = String(weekResult.insertId);
       const instances: Array<{ instance_id: string; lesson: LessonResponse }> = [];
       for (const lesson of lessons) {
+        let instructorId: string | null = null;
+        if (lesson.instructor_name?.trim()) {
+          const [instructorResult] = await connection.execute<ResultSetHeader>(
+            `INSERT INTO instructors (name)
+             VALUES (?)
+             ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)`,
+            [lesson.instructor_name.trim()],
+          );
+          instructorId = String(instructorResult.insertId);
+        }
+
+        let classroomId: string | null = null;
+        if (lesson.room?.trim()) {
+          const [classroomResult] = await connection.execute<ResultSetHeader>(
+            `INSERT INTO classrooms (name)
+             VALUES (?)
+             ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)`,
+            [lesson.room.trim()],
+          );
+          classroomId = String(classroomResult.insertId);
+        }
+
         const sourceKey = createHash('sha256')
           .update(
             JSON.stringify([
@@ -1164,11 +1193,15 @@ export class AttendanceService {
           .digest('hex');
         const [result] = await connection.execute<ResultSetHeader>(
           `INSERT INTO lesson_instances
-             (source_key, lesson_date, starts_at, ends_at, subject, instructor_name, room)
-           VALUES (?, ?, ?, ?, ?, ?, ?)
+             (source_key, schedule_week_id, instructor_id, classroom_id,
+              lesson_date, starts_at, ends_at, subject, instructor_name, room)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON DUPLICATE KEY UPDATE id = LAST_INSERT_ID(id)`,
           [
             sourceKey,
+            weekId,
+            instructorId,
+            classroomId,
             date,
             lesson.starts_at,
             lesson.ends_at,

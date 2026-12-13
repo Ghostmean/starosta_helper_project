@@ -117,6 +117,80 @@ test('requires a valid activation code and consent for teacher registration', ()
   );
 });
 
+test('links a registered teacher account to the instructor directory', async () => {
+  const botTokenKey = 'TELEGRAM_BOT_TOKEN';
+  const sessionSecretKey = 'AUTH_SESSION_SECRET';
+  const adminIdsKey = 'ADMIN_TELEGRAM_IDS';
+  const previous = {
+    [botTokenKey]: process.env[botTokenKey],
+    [sessionSecretKey]: process.env[sessionSecretKey],
+    [adminIdsKey]: process.env[adminIdsKey],
+  };
+  const botToken = 'test-bot-token';
+  const now = Math.floor(Date.now() / 1000);
+  const fullName = 'Иванов Иван Иванович';
+  const instructorName = 'Петров Петр Петрович';
+  const teacherInserts = [];
+
+  process.env[botTokenKey] = botToken;
+  process.env[sessionSecretKey] = 'test-session-secret-with-more-than-32-characters';
+  delete process.env[adminIdsKey];
+
+  const connection = {
+    async beginTransaction() {},
+    async execute(query, parameters) {
+      if (query.includes('SELECT id') && query.includes('teacher_activation_codes')) {
+        return [[{ id: '90' }]];
+      }
+      if (query.includes('INSERT INTO app_users')) return [{ insertId: '51' }];
+      if (query.includes('SELECT id FROM students')) return [[]];
+      if (query.includes('INSERT INTO instructors')) return [{ insertId: '73' }];
+      if (query.includes('INSERT INTO teachers')) {
+        teacherInserts.push({ query, parameters });
+        return [{ affectedRows: 1 }];
+      }
+      if (query.includes('UPDATE teacher_activation_codes')) {
+        return [{ affectedRows: 1 }];
+      }
+      throw new Error(`Unexpected connection query: ${query}`);
+    },
+    async commit() {},
+    async rollback() {},
+    release() {},
+  };
+  const database = {
+    getPool: () => ({ getConnection: async () => connection }),
+  };
+  const scheduleService = { getInstructors: () => [instructorName] };
+  const service = new AuthService(database, scheduleService, {});
+  const initData = signedInitData(
+    botToken,
+    { id: 12345, first_name: 'Иван' },
+    now,
+  );
+
+  try {
+    await service.registerTeacher(initData, {
+      activation_code: 'single-use-code',
+      full_name: fullName,
+      instructor_name: instructorName,
+    });
+    assert.equal(teacherInserts.length, 1);
+    assert.match(teacherInserts[0].query, /instructor_id/);
+    assert.deepEqual(teacherInserts[0].parameters, [
+      '51',
+      '73',
+      fullName,
+      instructorName,
+    ]);
+  } finally {
+    for (const key of [botTokenKey, sessionSecretKey, adminIdsKey]) {
+      if (previous[key] === undefined) delete process.env[key];
+      else process.env[key] = previous[key];
+    }
+  }
+});
+
 test('student profile updates validate and only modify name and email', async () => {
   const previousTimezone = process.env.APP_TIMEZONE;
   process.env.APP_TIMEZONE = 'Asia/Irkutsk';
